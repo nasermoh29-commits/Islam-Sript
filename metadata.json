@@ -1,0 +1,6 @@
+{
+  "name": "Islam Script",
+  "description": "Islam Script — Read. Listen. Reflect. Illuminating Hearts and Minds Through Knowledge. A digital library of classical Islamic works, audiobooks, tafsir, hadith, history, and educational video series.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
