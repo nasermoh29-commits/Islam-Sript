@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Upload, X } from 'lucide-react';
+import { Check, RotateCcw, Upload, X } from 'lucide-react';
 import { apiFetch } from '../lib/firebase.ts';
 import { extractYouTubeThumbnailUrl } from '../lib/format.ts';
+import { IslamScriptEmblem } from './GeometricDivider.tsx';
 import { MediaImage } from './MediaImage.tsx';
 
 export const DEFAULT_HERO_IMAGE = '/src/assets/images/hero_islamic_library_1797118773819.jpg';
@@ -28,28 +29,88 @@ function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
+async function compressImageIfNeeded(file: File): Promise<string> {
+  const rawDataUrl = await readFileAsDataUrl(file);
+  const directSupported = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+  const needsResize = !directSupported.includes(file.type) || file.size > 1.5 * 1024 * 1024;
+  if (!needsResize || file.type === 'image/gif') {
+    return rawDataUrl;
+  }
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxDim = 1600;
+        let width = img.naturalWidth || img.width || 512;
+        let height = img.naturalHeight || img.height || 512;
+        if (width > maxDim || height > maxDim) {
+          const scale = Math.min(maxDim / width, maxDim / height);
+          width = Math.max(1, Math.round(width * scale));
+          height = Math.max(1, Math.round(height * scale));
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(rawDataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        const preserveAlpha =
+          file.type === 'image/png' ||
+          file.type === 'image/webp' ||
+          file.type === 'image/svg+xml' ||
+          file.type === 'image/x-icon' ||
+          file.type === 'image/vnd.microsoft.icon';
+        if (preserveAlpha) {
+          const pngUrl = canvas.toDataURL('image/png');
+          if (pngUrl.length <= 4.5 * 1024 * 1024) {
+            resolve(pngUrl);
+            return;
+          }
+        }
+        resolve(canvas.toDataURL('image/jpeg', 0.88));
+      } catch {
+        resolve(rawDataUrl);
+      }
+    };
+    img.onerror = () => resolve(rawDataUrl);
+    img.src = rawDataUrl;
+  });
+}
+
+async function parseJsonSafe<T>(res: Response): Promise<T | null> {
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) return null;
+  try {
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
 export async function uploadPhotoFile(file: File): Promise<string> {
-  const allowed = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
-  if (!allowed.includes(file.type)) {
-    throw new Error('Please choose a JPG, PNG, WebP, or GIF image file.');
-  }
-  if (file.size > 5 * 1024 * 1024) {
-    throw new Error('Image size must be 5 MB or smaller.');
-  }
-  const dataUrl = await readFileAsDataUrl(file);
+  const dataUrl = await compressImageIfNeeded(file);
   const res = await apiFetch('/api/admin/upload-image', {
     method: 'POST',
     body: JSON.stringify({ dataUrl }),
   });
-  const json = (await res.json()) as { url?: string; error?: string };
-  if (!res.ok || !json.url) {
-    throw new Error(json.error || 'Could not upload photo.');
+  const json = await parseJsonSafe<{ url?: string; error?: string }>(res);
+  if (!res.ok || !json?.url) {
+    throw new Error(
+      json?.error ||
+        (res.status === 401 || res.status === 403
+          ? 'Please sign in as an administrator to upload photos.'
+          : 'Could not upload photo.'),
+    );
   }
   return json.url;
 }
 
 export interface CoverModalTarget {
-  mode: 'single_work' | 'bulk_works' | 'playlist' | 'video';
+  mode: 'single_work' | 'bulk_works' | 'playlist' | 'video' | 'hero' | 'logo';
   id?: number;
   title: string;
   currentUrl: string;
@@ -68,12 +129,21 @@ export function CoverEditorModal({
   const [includePlaylists, setIncludePlaylists] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [uploadedReady, setUploadedReady] = useState(false);
 
   useEffect(() => {
     if (!target) return;
-    setUrlInput(target.currentUrl || DEFAULT_BOOK_COVER);
+    setUrlInput(
+      target.currentUrl ||
+        (target.mode === 'logo'
+          ? ''
+          : target.mode === 'hero'
+            ? DEFAULT_HERO_IMAGE
+            : DEFAULT_BOOK_COVER),
+    );
     setIncludePlaylists(true);
     setError(null);
+    setUploadedReady(false);
   }, [target]);
 
   useEffect(() => {
@@ -92,10 +162,12 @@ export function CoverEditorModal({
     e.target.value = '';
     if (!file) return;
     setError(null);
+    setUploadedReady(false);
     setBusy(true);
     try {
       const uploaded = await uploadPhotoFile(file);
       setUrlInput(uploaded);
+      setUploadedReady(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not upload image.');
     } finally {
@@ -115,6 +187,36 @@ export function CoverEditorModal({
     setError(null);
     setBusy(true);
     try {
+      if (target.mode === 'logo') {
+        const res = await apiFetch('/api/admin/site-photos', {
+          method: 'PUT',
+          body: JSON.stringify({ logoImage: cleanUrl }),
+        });
+        const json = await parseJsonSafe<{ error?: string }>(res);
+        if (!res.ok) {
+          setError(json?.error || 'Could not update site logo.');
+          return;
+        }
+        onSaved(cleanUrl, 'Updated site logo.');
+        onClose();
+        return;
+      }
+
+      if (target.mode === 'hero') {
+        const res = await apiFetch('/api/admin/site-photos', {
+          method: 'PUT',
+          body: JSON.stringify({ heroImage: cleanUrl }),
+        });
+        const json = await parseJsonSafe<{ error?: string }>(res);
+        if (!res.ok) {
+          setError(json?.error || 'Could not update homepage hero photo.');
+          return;
+        }
+        onSaved(cleanUrl, 'Updated homepage hero photo.');
+        onClose();
+        return;
+      }
+
       if (target.mode === 'bulk_works') {
         const res = await apiFetch('/api/admin/books/bulk-cover', {
           method: 'PUT',
@@ -123,18 +225,18 @@ export function CoverEditorModal({
             scope: includePlaylists ? 'all_catalog' : 'works',
           }),
         });
-        const json = (await res.json()) as {
+        const json = await parseJsonSafe<{
           error?: string;
           updatedWorksCount?: number;
           updatedPlaylistsCount?: number;
-        };
+        }>(res);
         if (!res.ok) {
-          setError(json.error || 'Could not apply book cover.');
+          setError(json?.error || 'Could not apply book cover.');
           return;
         }
         const msg = includePlaylists
-          ? `Applied new cover to all ${json.updatedWorksCount ?? 0} books and ${json.updatedPlaylistsCount ?? 0} series.`
-          : `Applied new cover to all ${json.updatedWorksCount ?? 0} books.`;
+          ? `Applied new cover to all ${json?.updatedWorksCount ?? 0} books and ${json?.updatedPlaylistsCount ?? 0} series.`
+          : `Applied new cover to all ${json?.updatedWorksCount ?? 0} books.`;
         onSaved(cleanUrl, msg);
         onClose();
         return;
@@ -145,9 +247,9 @@ export function CoverEditorModal({
           method: 'PUT',
           body: JSON.stringify({ coverImage: cleanUrl }),
         });
-        const json = (await res.json()) as { error?: string };
+        const json = await parseJsonSafe<{ error?: string }>(res);
         if (!res.ok) {
-          setError(json.error || 'Could not update book cover.');
+          setError(json?.error || 'Could not update book cover.');
           return;
         }
         onSaved(cleanUrl, `Updated book cover for "${target.title}".`);
@@ -160,9 +262,9 @@ export function CoverEditorModal({
           method: 'PUT',
           body: JSON.stringify({ coverImage: cleanUrl }),
         });
-        const json = (await res.json()) as { error?: string };
+        const json = await parseJsonSafe<{ error?: string }>(res);
         if (!res.ok) {
-          setError(json.error || 'Could not update series cover.');
+          setError(json?.error || 'Could not update series cover.');
           return;
         }
         onSaved(cleanUrl, `Updated cover for "${target.title}".`);
@@ -175,14 +277,38 @@ export function CoverEditorModal({
           method: 'PUT',
           body: JSON.stringify({ thumbnail: cleanUrl }),
         });
-        const json = (await res.json()) as { error?: string };
+        const json = await parseJsonSafe<{ error?: string }>(res);
         if (!res.ok) {
-          setError(json.error || 'Could not update thumbnail.');
+          setError(json?.error || 'Could not update thumbnail.');
           return;
         }
         onSaved(cleanUrl, `Updated thumbnail for "${target.title}".`);
         onClose();
       }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save photo right now.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResetLogo = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await apiFetch('/api/admin/site-photos', {
+        method: 'PUT',
+        body: JSON.stringify({ logoImage: '' }),
+      });
+      const json = await parseJsonSafe<{ error?: string }>(res);
+      if (!res.ok) {
+        setError(json?.error || 'Could not reset site logo.');
+        return;
+      }
+      onSaved('', 'Site logo reset to default emblem.');
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to reset site logo right now.');
     } finally {
       setBusy(false);
     }
@@ -204,13 +330,17 @@ export function CoverEditorModal({
         <div className="px-6 py-4 border-b border-[#E6E1D6] bg-[#FAF9F6] flex items-center justify-between gap-4">
           <div className="min-w-0">
             <div className="text-xs font-semibold uppercase tracking-wider text-[#14532D]">
-              {target.mode === 'bulk_works'
-                ? 'Apply Cover to All Books'
-                : target.mode === 'single_work'
-                  ? 'Change Book Cover'
-                  : target.mode === 'playlist'
-                    ? 'Change Series Cover'
-                    : 'Change Thumbnail'}
+              {target.mode === 'logo'
+                ? 'Change Site Logo'
+                : target.mode === 'hero'
+                  ? 'Change Homepage Photo'
+                  : target.mode === 'bulk_works'
+                    ? 'Apply Cover to All Books'
+                    : target.mode === 'single_work'
+                      ? 'Change Book Cover'
+                      : target.mode === 'playlist'
+                        ? 'Change Series Cover'
+                        : 'Change Video Thumbnail'}
             </div>
             <h2 className="font-display text-lg font-bold text-[#1C1917] truncate">
               {target.title}
@@ -228,14 +358,29 @@ export function CoverEditorModal({
 
         <div className="p-6 space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-[130px_1fr] gap-5 items-start">
-            <div className="w-[130px] mx-auto sm:mx-0 aspect-[3/4] rounded-lg overflow-hidden border border-[#E6E1D6] bg-[#F3EFE6]">
-              <MediaImage
-                src={urlInput}
-                alt={target.title}
-                fallbackTitle={target.title}
-                className="w-full h-full object-cover"
-              />
-            </div>
+            {target.mode === 'logo' ? (
+              <div className="w-[130px] mx-auto sm:mx-0 aspect-square rounded-lg overflow-hidden border border-[#E6E1D6] bg-[#FAF9F6] flex items-center justify-center p-3">
+                {urlInput.trim() ? (
+                  <MediaImage
+                    src={urlInput}
+                    alt={target.title}
+                    fallbackTitle={target.title}
+                    className="w-full h-full object-contain"
+                  />
+                ) : (
+                  <IslamScriptEmblem size={64} srcOverride={null} />
+                )}
+              </div>
+            ) : (
+              <div className="w-[130px] mx-auto sm:mx-0 aspect-[3/4] rounded-lg overflow-hidden border border-[#E6E1D6] bg-[#F3EFE6]">
+                <MediaImage
+                  src={urlInput}
+                  alt={target.title}
+                  fallbackTitle={target.title}
+                  className="w-full h-full object-cover"
+                />
+              </div>
+            )}
 
             <div className="space-y-3">
               <div className="flex flex-wrap items-center gap-2.5">
@@ -244,13 +389,13 @@ export function CoverEditorModal({
                   <span>{busy ? 'Uploading…' : 'Upload Photo from Device'}</span>
                   <input
                     type="file"
-                    accept="image/jpeg,image/png,image/webp,image/gif"
+                    accept="image/*"
                     onChange={handleUpload}
                     disabled={busy}
                     className="sr-only"
                   />
                 </label>
-                <span className="text-xs text-[#78716C]">JPG, PNG, WebP, GIF (max 5 MB)</span>
+                <span className="text-xs text-[#78716C]">JPG, PNG, WebP, GIF</span>
               </div>
 
               <div className="space-y-1">
@@ -271,22 +416,30 @@ export function CoverEditorModal({
                 />
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
-                {CURATED_PHOTOS.map((preset) => (
-                  <button
-                    key={preset.url}
-                    type="button"
-                    onClick={() => setUrlInput(preset.url)}
-                    className={`px-2.5 py-1 rounded text-xs border transition-colors ${
-                      urlInput === preset.url
-                        ? 'bg-[#14532D] text-white border-[#14532D]'
-                        : 'bg-white text-[#44403C] border-[#E6E1D6] hover:border-[#B5ACA0]'
-                    }`}
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
+              {target.mode !== 'logo' && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {CURATED_PHOTOS.map((preset) => (
+                    <button
+                      key={preset.url}
+                      type="button"
+                      onClick={() => setUrlInput(preset.url)}
+                      className={`px-2.5 py-1 rounded text-xs border transition-colors ${
+                        urlInput === preset.url
+                          ? 'bg-[#14532D] text-white border-[#14532D]'
+                          : 'bg-white text-[#44403C] border-[#E6E1D6] hover:border-[#B5ACA0]'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {uploadedReady && (
+                <p className="text-xs font-medium text-[#14532D]">
+                  Image uploaded — click {target.mode === 'logo' ? 'Save Logo' : 'Save Photo'} below to apply.
+                </p>
+              )}
             </div>
           </div>
 
@@ -318,24 +471,45 @@ export function CoverEditorModal({
             </div>
           )}
 
-          {error && <p className="text-xs text-[#991B1B]">{error}</p>}
+          {error && <p className="text-xs text-[#991B1B] font-medium">{error}</p>}
 
-          <div className="flex items-center justify-end gap-3 pt-2 border-t border-[#E6E1D6]">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-md bg-white border border-[#E6E1D6] text-xs font-medium text-[#44403C]"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={busy}
-              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-md bg-[#14532D] text-white text-xs font-medium hover:bg-[#166534]"
-            >
-              <Check className="w-3.5 h-3.5" />
-              <span>{target.mode === 'bulk_works' ? 'Apply to All Books' : 'Save Cover'}</span>
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#E6E1D6]">
+            <div>
+              {target.mode === 'logo' && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleResetLogo}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md bg-[#FAF9F6] border border-[#E6E1D6] text-xs font-medium text-[#44403C] hover:border-[#B5ACA0]"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset to Default Emblem</span>
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-3 ml-auto">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 rounded-md bg-white border border-[#E6E1D6] text-xs font-medium text-[#44403C]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-md bg-[#14532D] text-white text-xs font-medium hover:bg-[#166534] disabled:opacity-60"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>
+                  {target.mode === 'bulk_works'
+                    ? 'Apply to All Books'
+                    : target.mode === 'logo'
+                      ? 'Save Logo'
+                      : 'Save Photo'}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       </form>

@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { BookOpen, Image as ImageIcon, Play, ArrowRight } from 'lucide-react';
 import { Link } from '../lib/router.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
-import { formatCount } from '../lib/format.ts';
+import { formatCount, resolveAssetUrl } from '../lib/format.ts';
+import { buildHomeFallback, fetchApiOrFallback } from '../lib/catalogFallback.ts';
 import type {
   ChannelStats,
   ContinueItem,
@@ -19,6 +20,10 @@ import {
   DEFAULT_BOOK_COVER,
   type CoverModalTarget,
 } from '../components/CoverEditorModal.tsx';
+import {
+  YouTubeLinkEditorModal,
+  type YouTubeModalTarget,
+} from '../components/YouTubeLinkEditorModal.tsx';
 
 interface HomeData {
   channelStats: ChannelStats | null;
@@ -46,14 +51,14 @@ export function HomePage() {
   const [loading, setLoading] = useState(true);
   const [activeShort, setActiveShort] = useState<VideoItem | null>(null);
   const [coverTarget, setCoverTarget] = useState<CoverModalTarget | null>(null);
+  const [youtubeTarget, setYoutubeTarget] = useState<YouTubeModalTarget | null>(null);
   const [coverNotice, setCoverNotice] = useState<string | null>(null);
   const [newsletterEmail, setNewsletterEmail] = useState('');
   const [newsletterStatus, setNewsletterStatus] = useState<string | null>(null);
 
   const loadHome = useCallback(async () => {
     try {
-      const res = await fetch('/api/home', { credentials: 'include' });
-      const json = (await res.json()) as HomeData;
+      const json = await fetchApiOrFallback<HomeData>('/api/home', buildHomeFallback);
       setData(json);
     } catch (err) {
       console.error('Failed to load home:', err);
@@ -69,17 +74,30 @@ export function HomePage() {
   const handleNewsletter = async (e: React.FormEvent) => {
     e.preventDefault();
     setNewsletterStatus(null);
-    const res = await fetch('/api/newsletter', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: newsletterEmail }),
-    });
-    const json = (await res.json()) as { message?: string; error?: string };
-    if (res.ok) {
-      setNewsletterStatus(json.message || 'Subscribed to Islam Script.');
-      setNewsletterEmail('');
-    } else {
-      setNewsletterStatus(json.error || 'Could not subscribe.');
+    try {
+      const res = await fetch('/api/newsletter', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: newsletterEmail }),
+      });
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        setNewsletterStatus(
+          'Email updates require the live server. Subscribe on YouTube @islamscript for new releases.',
+        );
+        return;
+      }
+      const json = (await res.json()) as { message?: string; error?: string };
+      if (res.ok) {
+        setNewsletterStatus(json.message || 'Subscribed to Islam Script.');
+        setNewsletterEmail('');
+      } else {
+        setNewsletterStatus(json.error || 'Could not subscribe.');
+      }
+    } catch {
+      setNewsletterStatus(
+        'Could not reach the updates server right now. Subscribe on YouTube @islamscript for new releases.',
+      );
     }
   };
 
@@ -107,6 +125,46 @@ export function HomePage() {
           id: p.id,
           title: p.titleEn,
           currentUrl: p.coverImage || DEFAULT_BOOK_COVER,
+        })
+    : undefined;
+
+  const editVideoCover = isAdmin
+    ? (v: VideoItem) =>
+        setCoverTarget({
+          mode: 'video',
+          id: v.id,
+          title: v.title,
+          currentUrl: v.thumbnail || DEFAULT_BOOK_COVER,
+        })
+    : undefined;
+
+  const editWorkYouTube = isAdmin
+    ? (w: Work) =>
+        setYoutubeTarget({
+          mode: 'work',
+          id: w.id,
+          title: w.titleEn,
+          currentValue: w.youtubePlaylistId,
+        })
+    : undefined;
+
+  const editPlaylistYouTube = isAdmin
+    ? (p: PlaylistItem) =>
+        setYoutubeTarget({
+          mode: 'playlist',
+          id: p.id,
+          title: p.titleEn,
+          currentValue: p.youtubePlaylistId,
+        })
+    : undefined;
+
+  const editVideoYouTube = isAdmin
+    ? (v: VideoItem) =>
+        setYoutubeTarget({
+          mode: 'video',
+          id: v.id,
+          title: v.title,
+          currentValue: v.youtubeVideoId,
         })
     : undefined;
 
@@ -138,7 +196,13 @@ export function HomePage() {
           }
         >
           {data.featuredWorks.map((w) => (
-            <WorkCard key={w.id} work={w} compact onEditCover={editWorkCover} />
+            <WorkCard
+              key={w.id}
+              work={w}
+              compact
+              onEditCover={editWorkCover}
+              onEditYouTube={editWorkYouTube}
+            />
           ))}
         </ShelfRow>
       );
@@ -147,7 +211,13 @@ export function HomePage() {
       return (
         <ShelfRow key={sec.id} titleEn={sec.titleEn} titleAr={sec.titleAr} viewAllTo="/playlists">
           {data.playlistsBySection.quran.map((p) => (
-            <PlaylistCard key={p.id} playlist={p} compact onEditCover={editPlaylistCover} />
+            <PlaylistCard
+              key={p.id}
+              playlist={p}
+              compact
+              onEditCover={editPlaylistCover}
+              onEditYouTube={editPlaylistYouTube}
+            />
           ))}
         </ShelfRow>
       );
@@ -156,7 +226,13 @@ export function HomePage() {
       return (
         <ShelfRow key={sec.id} titleEn={sec.titleEn} titleAr={sec.titleAr} viewAllTo="/playlists">
           {data.playlistsBySection.hadith.map((p) => (
-            <PlaylistCard key={p.id} playlist={p} compact onEditCover={editPlaylistCover} />
+            <PlaylistCard
+              key={p.id}
+              playlist={p}
+              compact
+              onEditCover={editPlaylistCover}
+              onEditYouTube={editPlaylistYouTube}
+            />
           ))}
         </ShelfRow>
       );
@@ -165,7 +241,13 @@ export function HomePage() {
       return (
         <ShelfRow key={sec.id} titleEn={sec.titleEn} titleAr={sec.titleAr} viewAllTo="/playlists">
           {data.playlistsBySection.prophets.map((p) => (
-            <PlaylistCard key={p.id} playlist={p} compact onEditCover={editPlaylistCover} />
+            <PlaylistCard
+              key={p.id}
+              playlist={p}
+              compact
+              onEditCover={editPlaylistCover}
+              onEditYouTube={editPlaylistYouTube}
+            />
           ))}
         </ShelfRow>
       );
@@ -174,7 +256,13 @@ export function HomePage() {
       return (
         <ShelfRow key={sec.id} titleEn={sec.titleEn} titleAr={sec.titleAr} viewAllTo="/videos">
           {data.latestVideos.map((v) => (
-            <VideoCard key={v.id} video={v} compact />
+            <VideoCard
+              key={v.id}
+              video={v}
+              compact
+              onEditCover={editVideoCover}
+              onEditYouTube={editVideoYouTube}
+            />
           ))}
         </ShelfRow>
       );
@@ -183,7 +271,14 @@ export function HomePage() {
       return (
         <ShelfRow key={sec.id} titleEn={sec.titleEn} titleAr={sec.titleAr} viewAllTo="/shorts">
           {data.latestShorts.map((s) => (
-            <ShortCard key={s.id} short={s} onSelect={setActiveShort} compact />
+            <ShortCard
+              key={s.id}
+              short={s}
+              onSelect={setActiveShort}
+              compact
+              onEditCover={editVideoCover}
+              onEditYouTube={editVideoYouTube}
+            />
           ))}
         </ShelfRow>
       );
@@ -192,7 +287,13 @@ export function HomePage() {
       return (
         <ShelfRow key={sec.id} titleEn={sec.titleEn} titleAr={sec.titleAr} viewAllTo="/podcasts">
           {data.podcastSeries.map((p) => (
-            <PlaylistCard key={p.id} playlist={p} compact onEditCover={editPlaylistCover} />
+            <PlaylistCard
+              key={p.id}
+              playlist={p}
+              compact
+              onEditCover={editPlaylistCover}
+              onEditYouTube={editPlaylistYouTube}
+            />
           ))}
         </ShelfRow>
       );
@@ -256,20 +357,42 @@ export function HomePage() {
           </div>
 
           <div className="lg:col-span-5 flex flex-col">
-            <figure className="flex-1 flex flex-col rounded-xl overflow-hidden border border-[#E6E1D6] bg-[#FAF9F6] shadow-[0_14px_34px_-16px_rgba(28,25,23,0.18)]">
-              <div className="flex-1 min-h-[260px] bg-[#F3EFE6] overflow-hidden">
+            <figure className="relative flex-1 flex flex-col rounded-xl overflow-hidden border border-[#E6E1D6] bg-[#FAF9F6] shadow-[0_14px_34px_-16px_rgba(28,25,23,0.18)]">
+              <div className="relative flex-1 min-h-[260px] bg-[#F3EFE6] overflow-hidden">
                 <img
-                  src={stats?.bannerUrl || '/src/assets/images/hero_islamic_library_1797118773819.jpg'}
+                  src={resolveAssetUrl(
+                    stats?.bannerUrl || '/src/assets/images/hero_islamic_library_1797118773819.jpg',
+                  )}
                   alt="Islam Script archival reading room and classical manuscript showcase"
                   referrerPolicy="no-referrer"
                   onError={(e) => {
-                    const fallback = '/src/assets/images/hero_islamic_library_1797118773819.jpg';
+                    const fallback = resolveAssetUrl(
+                      '/src/assets/images/hero_islamic_library_1797118773819.jpg',
+                    );
                     if (!e.currentTarget.src.endsWith(fallback)) {
                       e.currentTarget.src = fallback;
                     }
                   }}
                   className="w-full h-full object-cover"
                 />
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCoverTarget({
+                        mode: 'hero',
+                        title: 'Homepage Hero Banner',
+                        currentUrl:
+                          stats?.bannerUrl ||
+                          '/src/assets/images/hero_islamic_library_1797118773819.jpg',
+                      })
+                    }
+                    className="absolute top-3 right-3 z-10 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/95 border border-[#E6E1D6] text-xs font-semibold text-[#14532D] shadow-sm hover:border-[#14532D] hover:bg-white transition-colors"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5" />
+                    <span>Change Photo</span>
+                  </button>
+                )}
               </div>
               <figcaption className="px-4 py-2.5 border-t border-[#E6E1D6] bg-white text-xs text-[#78716C] flex items-center justify-between gap-2">
                 <span className="font-serif-book italic">Classical Scholarship &amp; Audio Editions</span>
@@ -427,12 +550,28 @@ export function HomePage() {
         </section>
       </div>
 
-      <ShortModal short={activeShort} onClose={() => setActiveShort(null)} />
+      <ShortModal
+        short={activeShort}
+        onClose={() => setActiveShort(null)}
+        onEditCover={editVideoCover}
+        onEditYouTube={editVideoYouTube}
+      />
       <CoverEditorModal
         target={coverTarget}
         onClose={() => setCoverTarget(null)}
         onSaved={(_newUrl, message) => {
           setCoverNotice(message);
+          void loadHome();
+        }}
+      />
+      <YouTubeLinkEditorModal
+        target={youtubeTarget}
+        onClose={() => setYoutubeTarget(null)}
+        onSaved={(newStoredValue, message) => {
+          setCoverNotice(message);
+          if (activeShort && youtubeTarget?.mode === 'video' && activeShort.id === youtubeTarget.id) {
+            setActiveShort({ ...activeShort, youtubeVideoId: newStoredValue || activeShort.youtubeVideoId });
+          }
           void loadHome();
         }}
       />

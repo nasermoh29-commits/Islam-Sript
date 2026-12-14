@@ -1,16 +1,35 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, type Auth } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
-export const auth = getAuth(app);
-export const googleAuthProvider = new GoogleAuthProvider();
-googleAuthProvider.addScope('openid');
-googleAuthProvider.addScope('email');
-googleAuthProvider.addScope('profile');
+let authInstance: Auth | null = null;
+let googleProviderInstance: GoogleAuthProvider | null = null;
 
-export const signInWithGooglePopup = () => signInWithPopup(auth, googleAuthProvider);
-export const signOutFirebase = () => signOut(auth);
+try {
+  const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
+  authInstance = getAuth(app);
+  googleProviderInstance = new GoogleAuthProvider();
+  googleProviderInstance.addScope('openid');
+  googleProviderInstance.addScope('email');
+  googleProviderInstance.addScope('profile');
+} catch (err) {
+  console.warn('Firebase client auth unavailable in this environment:', err);
+}
+
+export const auth = authInstance;
+export const googleAuthProvider = googleProviderInstance;
+
+export const signInWithGooglePopup = () => {
+  if (!authInstance || !googleProviderInstance) {
+    throw new Error('Google sign-in is unavailable in this environment.');
+  }
+  return signInWithPopup(authInstance, googleProviderInstance);
+};
+
+export const signOutFirebase = () => {
+  if (!authInstance) return Promise.resolve();
+  return signOut(authInstance);
+};
 
 export async function apiFetch(input: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
@@ -20,11 +39,13 @@ export async function apiFetch(input: string, init: RequestInit = {}): Promise<R
   }
 
   try {
-    await auth.authStateReady();
-    if (auth.currentUser) {
-      const idToken = await auth.currentUser.getIdToken();
-      if (idToken && !headers.has('Authorization')) {
-        headers.set('Authorization', `Bearer ${idToken}`);
+    if (authInstance) {
+      await authInstance.authStateReady();
+      if (authInstance.currentUser) {
+        const idToken = await authInstance.currentUser.getIdToken();
+        if (idToken && !headers.has('Authorization')) {
+          headers.set('Authorization', `Bearer ${idToken}`);
+        }
       }
     }
   } catch {

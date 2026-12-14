@@ -1,8 +1,10 @@
-import { useState } from 'react';
-import { Menu, Search, User as UserIcon, X, LogOut, LayoutDashboard, Shield } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Menu, Search, User as UserIcon, X, LogOut, LayoutDashboard, Shield, Image as ImageIcon } from 'lucide-react';
 import { Link, useRouter } from '../lib/router.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
+import { useBranding } from '../context/BrandingContext.tsx';
 import { apiFetch } from '../lib/firebase.ts';
+import { CoverEditorModal } from './CoverEditorModal.tsx';
 import { IslamScriptEmblem } from './GeometricDivider.tsx';
 
 const PRIMARY_NAV = [
@@ -29,9 +31,30 @@ const ALL_NAV = [
 export function Navbar({ onOpenSearch }: { onOpenSearch: () => void }) {
   const { pathname } = useRouter();
   const { user, logout } = useAuth();
+  const { logoUrl, setLogoUrl } = useBranding();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [logoModalOpen, setLogoModalOpen] = useState(false);
   const [resendMsg, setResendMsg] = useState<string | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [menuOpen]);
 
   const handleResendBanner = async () => {
     if (!user?.email) return;
@@ -47,15 +70,29 @@ export function Navbar({ onOpenSearch }: { onOpenSearch: () => void }) {
   return (
     <>
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-[#E6E1D6]">
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
-          {/* Zone 1: Single-line Brand Wordmark */}
-          <Link
-            to="/"
-            className="inline-flex items-center gap-2.5 font-display text-xl font-bold tracking-tight text-[#1C1917] whitespace-nowrap shrink-0 rounded"
-          >
-            <IslamScriptEmblem size={24} />
-            <span>Islam Script</span>
-          </Link>
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4 lg:gap-8">
+          {/* Zone 1: Single-line Brand Wordmark + Admin Quick Logo Button */}
+          <div className="flex items-center gap-2 shrink-0">
+            <Link
+              to="/"
+              className="inline-flex items-center gap-2.5 font-display text-xl font-bold tracking-tight text-[#1C1917] whitespace-nowrap shrink-0 rounded"
+            >
+              <IslamScriptEmblem size={24} />
+              <span>Islam Script</span>
+            </Link>
+            {user?.role === 'admin' && (
+              <button
+                type="button"
+                onClick={() => setLogoModalOpen(true)}
+                title="Change site logo"
+                aria-label="Change site logo"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#E6E1D6] bg-[#FAF9F6] text-[11px] font-medium text-[#14532D] hover:border-[#14532D] transition-colors whitespace-nowrap shrink-0"
+              >
+                <ImageIcon className="w-3 h-3" />
+                <span className="hidden sm:inline">Change Logo</span>
+              </button>
+            )}
+          </div>
 
           {/* Zone 2: 5 concise single-line text links */}
           <nav
@@ -93,7 +130,7 @@ export function Navbar({ onOpenSearch }: { onOpenSearch: () => void }) {
             </button>
 
             {user ? (
-              <div className="relative">
+              <div className="relative" ref={menuRef}>
                 <button
                   type="button"
                   onClick={() => setMenuOpen((v) => !v)}
@@ -114,10 +151,7 @@ export function Navbar({ onOpenSearch }: { onOpenSearch: () => void }) {
                 </button>
 
                 {menuOpen && (
-                  <div
-                    className="absolute right-0 mt-2 w-56 rounded-lg bg-white border border-[#E6E1D6] shadow-lg py-2 z-50"
-                    onMouseLeave={() => setMenuOpen(false)}
-                  >
+                  <div className="absolute right-0 mt-2 w-56 rounded-lg bg-white border border-[#E6E1D6] shadow-lg py-2 z-50">
                     <div className="px-4 py-2 border-b border-[#E6E1D6]">
                       <p className="text-sm font-medium text-[#1C1917] truncate">{user.name}</p>
                       <p className="text-xs text-[#78716C] truncate">{user.email}</p>
@@ -131,14 +165,27 @@ export function Navbar({ onOpenSearch }: { onOpenSearch: () => void }) {
                       <span>My Dashboard</span>
                     </Link>
                     {user.role === 'admin' && (
-                      <Link
-                        to="/admin"
-                        onClick={() => setMenuOpen(false)}
-                        className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-[#44403C] hover:bg-[#FAF9F6] hover:text-[#1C1917]"
-                      >
-                        <Shield className="w-4 h-4 text-[#14532D]" />
-                        <span>Admin Studio</span>
-                      </Link>
+                      <>
+                        <Link
+                          to="/admin"
+                          onClick={() => setMenuOpen(false)}
+                          className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-[#44403C] hover:bg-[#FAF9F6] hover:text-[#1C1917]"
+                        >
+                          <Shield className="w-4 h-4 text-[#14532D]" />
+                          <span>Admin Studio</span>
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMenuOpen(false);
+                            setLogoModalOpen(true);
+                          }}
+                          className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-[#44403C] hover:bg-[#FAF9F6] hover:text-[#1C1917] text-left"
+                        >
+                          <ImageIcon className="w-4 h-4 text-[#14532D]" />
+                          <span>Change Site Logo</span>
+                        </button>
+                      </>
                     )}
                     <button
                       type="button"
@@ -216,6 +263,22 @@ export function Navbar({ onOpenSearch }: { onOpenSearch: () => void }) {
           {resendMsg && <span className="ml-3 text-xs font-medium">{resendMsg}</span>}
         </div>
       )}
+
+      <CoverEditorModal
+        target={
+          logoModalOpen
+            ? {
+                mode: 'logo',
+                title: 'Site Logo (Header & Footer)',
+                currentUrl: logoUrl || '',
+              }
+            : null
+        }
+        onClose={() => setLogoModalOpen(false)}
+        onSaved={(newUrl) => {
+          setLogoUrl(newUrl || null);
+        }}
+      />
     </>
   );
 }

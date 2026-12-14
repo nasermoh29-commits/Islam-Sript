@@ -19,6 +19,14 @@ export function ContactPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name, email, subject, message }),
       });
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        setStatus({
+          type: 'err',
+          text: 'Direct form delivery is unavailable on static hosting. Please email mohammedalamrani@gmail.com directly.',
+        });
+        return;
+      }
       const json = (await res.json()) as { message?: string; error?: string };
       if (res.ok) {
         setStatus({ type: 'ok', text: json.message || 'Your message has been sent.' });
@@ -30,7 +38,10 @@ export function ContactPage() {
         setStatus({ type: 'err', text: json.error || 'Unable to send message.' });
       }
     } catch {
-      setStatus({ type: 'err', text: 'Network error. Please try again.' });
+      setStatus({
+        type: 'err',
+        text: 'Unable to reach the server. Please email mohammedalamrani@gmail.com directly.',
+      });
     } finally {
       setSubmitting(false);
     }

@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Columns2,
   Headphones,
+  Image as ImageIcon,
   MessageSquarePlus,
   Trash2,
   Video,
@@ -16,7 +17,17 @@ import { Link, useRouter } from '../lib/router.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useAudio } from '../context/AudioContext.tsx';
 import { apiFetch } from '../lib/firebase.ts';
+import { buildReaderFallback, fetchApiOrFallback } from '../lib/catalogFallback.ts';
 import { getWorkYouTubeEmbed, isRealYouTubeId } from '../lib/format.ts';
+import {
+  CoverEditorModal,
+  DEFAULT_BOOK_COVER,
+  type CoverModalTarget,
+} from '../components/CoverEditorModal.tsx';
+import {
+  YouTubeLinkEditorModal,
+  type YouTubeModalTarget,
+} from '../components/YouTubeLinkEditorModal.tsx';
 import type { BookmarkItem, ChapterDetail, ChapterSummary, NoteItem, Work } from '../types/index.ts';
 
 type ReaderTheme = 'light' | 'sepia' | 'dark';
@@ -79,14 +90,19 @@ export function ReaderPage({ slug, chapterNumber }: { slug: string; chapterNumbe
   const [noteInput, setNoteInput] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
   const [showVideo, setShowVideo] = useState(false);
+  const [coverTarget, setCoverTarget] = useState<CoverModalTarget | null>(null);
+  const [ytTarget, setYtTarget] = useState<YouTubeModalTarget | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
-    apiFetch(`/api/works/${encodeURIComponent(slug)}/chapters/${chapterNumber}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json: ReaderResponse | null) => {
+    fetchApiOrFallback<ReaderResponse | null>(
+      `/api/works/${encodeURIComponent(slug)}/chapters/${chapterNumber}`,
+      (catalog) => buildReaderFallback(catalog, slug, chapterNumber),
+      { useAuth: true },
+    )
+      .then((json) => {
         if (active) setData(json);
       })
       .finally(() => {
@@ -370,6 +386,41 @@ export function ReaderPage({ slug, chapterNumber }: { slug: string; chapterNumbe
                 <span>Listen</span>
               </button>
             )}
+
+            {user?.role === 'admin' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCoverTarget({
+                      mode: 'single_work',
+                      id: work.id,
+                      title: work.titleEn,
+                      currentUrl: work.coverImage || DEFAULT_BOOK_COVER,
+                    })
+                  }
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border ${st.border} text-xs font-medium ${st.accent}`}
+                >
+                  <ImageIcon className="w-3.5 h-3.5" />
+                  <span>Book Cover</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setYtTarget({
+                      mode: 'chapter',
+                      id: chapter.id,
+                      title: `${work.titleEn} — Ch. ${chapter.number}: ${chapter.titleEn}`,
+                      currentValue: chapter.youtubeVideoId,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#1C1917] text-white text-xs font-medium hover:bg-[#14532D]"
+                >
+                  <Video className="w-3.5 h-3.5" />
+                  <span>{chapterYtId ? 'Edit Chapter Video' : 'Add Chapter Video'}</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -607,6 +658,39 @@ export function ReaderPage({ slug, chapterNumber }: { slug: string; chapterNumbe
           )}
         </aside>
       </div>
+
+      <CoverEditorModal
+        target={coverTarget}
+        onClose={() => setCoverTarget(null)}
+        onSaved={(newUrl, message) => {
+          setFeedback(message);
+          setData((prev) =>
+            prev ? { ...prev, work: { ...prev.work, coverImage: newUrl } } : prev,
+          );
+        }}
+      />
+
+      <YouTubeLinkEditorModal
+        target={ytTarget}
+        onClose={() => setYtTarget(null)}
+        onSaved={(newStoredValue, message) => {
+          setFeedback(message);
+          setData((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  chapter: { ...prev.chapter, youtubeVideoId: newStoredValue },
+                  chapters: prev.chapters.map((ch) =>
+                    ch.id === prev.chapter.id ? { ...ch, youtubeVideoId: newStoredValue } : ch,
+                  ),
+                }
+              : prev,
+          );
+          if (newStoredValue) {
+            setShowVideo(true);
+          }
+        }}
+      />
     </div>
   );
 }

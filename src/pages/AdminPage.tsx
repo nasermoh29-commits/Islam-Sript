@@ -13,9 +13,11 @@ import {
   ChevronUp,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
+import { useBranding } from '../context/BrandingContext.tsx';
 import { apiFetch } from '../lib/firebase.ts';
 import { Link } from '../lib/router.tsx';
 import { formatYouTubeInputValue, getWorkYouTubeEmbed, isRealYouTubeId } from '../lib/format.ts';
+import { IslamScriptEmblem } from '../components/GeometricDivider.tsx';
 import { MediaImage } from '../components/MediaImage.tsx';
 import {
   CoverEditorModal,
@@ -56,10 +58,11 @@ interface AdminOverview {
   newsletterCount: number;
 }
 
-type PhotoTab = 'books' | 'hero' | 'playlists' | 'videos';
+type PhotoTab = 'books' | 'hero' | 'logo' | 'playlists' | 'videos';
 
 export function AdminPage() {
   const { user, loading: authLoading, setUserDirect } = useAuth();
+  const { setLogoUrl } = useBranding();
   const [data, setData] = useState<AdminOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -81,14 +84,47 @@ export function AdminPage() {
   const [photoTab, setPhotoTab] = useState<PhotoTab>('books');
   const [heroUrlInput, setHeroUrlInput] = useState('');
   const [heroBusy, setHeroBusy] = useState(false);
+  const [logoUrlInput, setLogoUrlInput] = useState('');
+  const [logoBusy, setLogoBusy] = useState(false);
   const [coverModalTarget, setCoverModalTarget] = useState<CoverModalTarget | null>(null);
 
-  // Book YouTube Links & Chapters state
+  // Book & Video YouTube Links & Chapters state
   const [editingWorkYtId, setEditingWorkYtId] = useState<number | null>(null);
   const [workYtInput, setWorkYtInput] = useState('');
   const [expandedWorkChaptersId, setExpandedWorkChaptersId] = useState<number | null>(null);
   const [chapterLinksDraft, setChapterLinksDraft] = useState<Record<number, string>>({});
+  const [playlistLinksDraft, setPlaylistLinksDraft] = useState<Record<number, string>>({});
+  const [videoLinksDraft, setVideoLinksDraft] = useState<Record<number, string>>({});
   const [ytBusy, setYtBusy] = useState(false);
+  const [backupBusy, setBackupBusy] = useState(false);
+
+  // Add Video / Short state
+  const [newVideoTitle, setNewVideoTitle] = useState('');
+  const [newVideoTitleAr, setNewVideoTitleAr] = useState('');
+  const [newVideoYtLink, setNewVideoYtLink] = useState('');
+  const [newVideoType, setNewVideoType] = useState<'video' | 'short' | 'podcast' | 'course'>('video');
+  const [newVideoCategory, setNewVideoCategory] = useState('Battles & History');
+  const [newVideoPlaylistId, setNewVideoPlaylistId] = useState<string>('');
+  const [newVideoThumbnail, setNewVideoThumbnail] = useState('');
+  const [newVideoThumbUploading, setNewVideoThumbUploading] = useState(false);
+  const [newVideoDesc, setNewVideoDesc] = useState('');
+
+  // Bulk Video Links state
+  const [bulkVideoLines, setBulkVideoLines] = useState('');
+  const [bulkVideoType, setBulkVideoType] = useState<'video' | 'short' | 'podcast' | 'course'>('video');
+  const [bulkVideoCategory, setBulkVideoCategory] = useState('Battles & History');
+  const [bulkVideoPlaylistId, setBulkVideoPlaylistId] = useState<string>('');
+
+  // Create Playlist / Series state
+  const [newPlTitleEn, setNewPlTitleEn] = useState('');
+  const [newPlTitleAr, setNewPlTitleAr] = useState('');
+  const [newPlKind, setNewPlKind] = useState<'playlist' | 'course' | 'podcast'>('playlist');
+  const [newPlCategory, setNewPlCategory] = useState("Qur'an");
+  const [newPlYtLink, setNewPlYtLink] = useState('');
+  const [newPlCoverImage, setNewPlCoverImage] = useState(DEFAULT_BOOK_COVER);
+  const [newPlCoverUploading, setNewPlCoverUploading] = useState(false);
+  const [newPlDesc, setNewPlDesc] = useState('');
+  const [newPlVideoLines, setNewPlVideoLines] = useState('');
 
   // Create Work state
   const [workTitleEn, setWorkTitleEn] = useState('');
@@ -116,27 +152,53 @@ export function AdminPage() {
   const [importCategory, setImportCategory] = useState("Scholars' Works");
   const [importAuthor, setImportAuthor] = useState('');
 
-  const loadOverview = async () => {
-    setLoading(true);
+  const loadOverview = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await apiFetch('/api/admin/overview');
-      if (res.ok) {
+      const contentType = res.headers.get('content-type') || '';
+      if (res.ok && contentType.includes('application/json')) {
         const json = (await res.json()) as AdminOverview;
         setData(json);
         setHeroUrlInput(json.channelStats?.bannerUrl || '');
-        const drafts: Record<number, string> = {};
+        const fetchedLogo = json.channelStats?.avatarUrl || '';
+        setLogoUrlInput(fetchedLogo);
+        setLogoUrl(fetchedLogo || null);
+        const chDrafts: Record<number, string> = {};
         for (const ch of json.chapters || []) {
-          drafts[ch.id] = isRealYouTubeId(ch.youtubeVideoId)
+          chDrafts[ch.id] = isRealYouTubeId(ch.youtubeVideoId)
             ? `https://www.youtube.com/watch?v=${ch.youtubeVideoId}`
             : '';
         }
-        setChapterLinksDraft(drafts);
+        setChapterLinksDraft(chDrafts);
+
+        const plDrafts: Record<number, string> = {};
+        for (const pl of json.playlists || []) {
+          plDrafts[pl.id] = formatYouTubeInputValue(pl.youtubePlaylistId);
+        }
+        setPlaylistLinksDraft(plDrafts);
+
+        const vidDrafts: Record<number, string> = {};
+        for (const v of json.videos || []) {
+          vidDrafts[v.id] = isRealYouTubeId(v.youtubeVideoId)
+            ? `https://www.youtube.com/watch?v=${v.youtubeVideoId}`
+            : '';
+        }
+        setVideoLinksDraft(vidDrafts);
+
         if (json.works[0] && !chapterWorkId) {
           setChapterWorkId(json.works[0].id);
         }
+      } else {
+        const errJson = contentType.includes('application/json')
+          ? ((await res.json()) as { error?: string })
+          : null;
+        setErrorMsg(errJson?.error || 'Could not load admin studio data.');
       }
+    } catch {
+      setErrorMsg('Unable to connect to admin studio API.');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
@@ -358,14 +420,18 @@ export function AdminPage() {
   const handleSyncYoutube = async () => {
     clearFeedback();
     setStatusMsg('Syncing with YouTube Data API v3…');
-    const res = await apiFetch('/api/admin/sync-youtube', { method: 'POST' });
-    const json = (await res.json()) as { synced?: boolean; reason?: string; videosSynced?: number };
-    setStatusMsg(
-      json.synced
-        ? `Synced channel stats and ${json.videosSynced ?? 0} videos from YouTube.`
-        : json.reason || 'Sync skipped.',
-    );
-    await loadOverview();
+    try {
+      const res = await apiFetch('/api/admin/sync-youtube', { method: 'POST' });
+      const json = (await res.json()) as { synced?: boolean; reason?: string; videosSynced?: number };
+      setStatusMsg(
+        json.synced
+          ? `Synced channel stats and ${json.videosSynced ?? 0} videos from YouTube.`
+          : json.reason || 'Sync skipped.',
+      );
+      await loadOverview(true);
+    } catch {
+      setErrorMsg('Could not reach YouTube sync endpoint.');
+    }
   };
 
   const handleHeroUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -386,7 +452,7 @@ export function AdminPage() {
         setErrorMsg(json.error || 'Could not update homepage hero photo.');
       } else {
         setStatusMsg('Homepage hero photo uploaded and saved.');
-        await loadOverview();
+        await loadOverview(true);
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Photo upload failed.');
@@ -414,10 +480,80 @@ export function AdminPage() {
             ? 'Homepage hero photo reset to default.'
             : 'Homepage hero photo updated.',
         );
-        await loadOverview();
+        await loadOverview(true);
       }
+    } catch {
+      setErrorMsg('Could not update homepage hero photo.');
     } finally {
       setHeroBusy(false);
+    }
+  };
+
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    clearFeedback();
+    setLogoBusy(true);
+    try {
+      const uploadedUrl = await uploadPhotoFile(file);
+      setLogoUrlInput(uploadedUrl);
+      const res = await apiFetch('/api/admin/site-photos', {
+        method: 'PUT',
+        body: JSON.stringify({ logoImage: uploadedUrl }),
+      });
+      const json = (await res.json()) as {
+        error?: string;
+        channelStats?: { avatarUrl?: string | null };
+      };
+      if (!res.ok) {
+        setErrorMsg(json.error || 'Could not update site logo.');
+      } else {
+        setLogoUrl(json.channelStats?.avatarUrl ?? uploadedUrl);
+        setStatusMsg('Site logo uploaded and saved.');
+        await loadOverview(true);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Logo upload failed.');
+    } finally {
+      setLogoBusy(false);
+    }
+  };
+
+  const handleSaveLogoUrl = async (customUrl?: string) => {
+    clearFeedback();
+    const targetUrl = customUrl !== undefined ? customUrl : logoUrlInput.trim();
+    if (customUrl === undefined && !targetUrl) {
+      setErrorMsg('Please upload a logo image or paste a valid logo URL.');
+      return;
+    }
+    setLogoBusy(true);
+    try {
+      const res = await apiFetch('/api/admin/site-photos', {
+        method: 'PUT',
+        body: JSON.stringify({ logoImage: targetUrl }),
+      });
+      const json = (await res.json()) as {
+        error?: string;
+        channelStats?: { avatarUrl?: string | null };
+      };
+      if (!res.ok) {
+        setErrorMsg(json.error || 'Could not update site logo.');
+      } else {
+        const savedLogo = json.channelStats?.avatarUrl ?? (targetUrl || null);
+        setLogoUrlInput(savedLogo || '');
+        setLogoUrl(savedLogo);
+        setStatusMsg(
+          targetUrl.trim() === ''
+            ? 'Site logo reset to default emblem.'
+            : 'Site logo updated.',
+        );
+        await loadOverview(true);
+      }
+    } catch {
+      setErrorMsg('Could not update site logo.');
+    } finally {
+      setLogoBusy(false);
     }
   };
 
@@ -445,8 +581,10 @@ export function AdminPage() {
             : `Saved on-site YouTube player link for "${work.titleEn}".`,
         );
         setEditingWorkYtId(null);
-        await loadOverview();
+        await loadOverview(true);
       }
+    } catch {
+      setErrorMsg('Could not update YouTube link.');
     } finally {
       setYtBusy(false);
     }
@@ -470,10 +608,369 @@ export function AdminPage() {
             ? `Cleared YouTube link for Ch. ${ch.number}: "${ch.titleEn}".`
             : `Saved YouTube video for Ch. ${ch.number}: "${ch.titleEn}" (plays on site).`,
         );
-        await loadOverview();
+        await loadOverview(true);
+      }
+    } catch {
+      setErrorMsg('Could not update chapter YouTube link.');
+    } finally {
+      setYtBusy(false);
+    }
+  };
+
+  const handleSaveVideoYoutubeLink = async (v: VideoItem, clear = false) => {
+    clearFeedback();
+    setYtBusy(true);
+    try {
+      const linkValue = clear ? '' : (videoLinksDraft[v.id] || '').trim();
+      if (!clear && !linkValue) {
+        setErrorMsg('Please paste a YouTube video or Shorts URL first.');
+        return;
+      }
+      const res = await apiFetch(`/api/admin/videos/${v.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ youtubeLink: linkValue }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setErrorMsg(json.error || 'Could not update video YouTube link.');
+      } else {
+        setStatusMsg(
+          clear
+            ? `Removed YouTube link from "${v.title}".`
+            : `Saved YouTube link for "${v.title}" — now plays on the website.`,
+        );
+        await loadOverview(true);
+      }
+    } catch {
+      setErrorMsg('Could not update video YouTube link.');
+    } finally {
+      setYtBusy(false);
+    }
+  };
+
+  const handleSaveAllVideoLinks = async () => {
+    if (!data?.videos.length) return;
+    clearFeedback();
+    const changed = data.videos.filter((v) => {
+      const current = isRealYouTubeId(v.youtubeVideoId)
+        ? `https://www.youtube.com/watch?v=${v.youtubeVideoId}`
+        : '';
+      const draft = (videoLinksDraft[v.id] ?? '').trim();
+      return draft !== current;
+    });
+    if (changed.length === 0) {
+      setStatusMsg('No unsaved YouTube link changes in Videos & Shorts.');
+      return;
+    }
+
+    setYtBusy(true);
+    let savedCount = 0;
+    const failed: string[] = [];
+    try {
+      for (const v of changed) {
+        const draft = (videoLinksDraft[v.id] ?? '').trim();
+        const res = await apiFetch(`/api/admin/videos/${v.id}`, {
+          method: 'PUT',
+          body: JSON.stringify({ youtubeLink: draft }),
+        });
+        if (res.ok) {
+          savedCount++;
+        } else {
+          const json = (await res.json().catch(() => null)) as { error?: string } | null;
+          failed.push(`${v.title}: ${json?.error || 'Invalid URL'}`);
+        }
+      }
+      await loadOverview(true);
+      if (failed.length > 0) {
+        setErrorMsg(`Saved ${savedCount} video link(s). Failed: ${failed[0]}`);
+      } else {
+        setStatusMsg(`Saved YouTube links for ${savedCount} video${savedCount === 1 ? '' : 's'}.`);
       }
     } finally {
       setYtBusy(false);
+    }
+  };
+
+  const handleSavePlaylistYoutubeLink = async (p: PlaylistItem, clear = false) => {
+    clearFeedback();
+    setYtBusy(true);
+    try {
+      const linkValue = clear ? '' : (playlistLinksDraft[p.id] || '').trim();
+      if (!clear && !linkValue) {
+        setErrorMsg('Please paste a YouTube video or playlist URL first.');
+        return;
+      }
+      const res = await apiFetch(`/api/admin/playlists/${p.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ youtubeLink: linkValue }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setErrorMsg(json.error || 'Could not update playlist YouTube link.');
+      } else {
+        setStatusMsg(
+          clear
+            ? `Removed YouTube link from "${p.titleEn}".`
+            : `Saved YouTube link for "${p.titleEn}" — now plays on the website.`,
+        );
+        await loadOverview(true);
+      }
+    } catch {
+      setErrorMsg('Could not update playlist YouTube link.');
+    } finally {
+      setYtBusy(false);
+    }
+  };
+
+  const handleSaveAllPlaylistLinks = async () => {
+    if (!data?.playlists.length) return;
+    clearFeedback();
+    const changed = data.playlists.filter((p) => {
+      const current = formatYouTubeInputValue(p.youtubePlaylistId).trim();
+      const draft = (playlistLinksDraft[p.id] ?? '').trim();
+      return draft !== current;
+    });
+    if (changed.length === 0) {
+      setStatusMsg('No unsaved YouTube link changes in Playlists & Podcasts.');
+      return;
+    }
+
+    setYtBusy(true);
+    let savedCount = 0;
+    const failed: string[] = [];
+    try {
+      for (const p of changed) {
+        const draft = (playlistLinksDraft[p.id] ?? '').trim();
+        const res = await apiFetch(`/api/admin/playlists/${p.id}`, {
+          method: 'PUT',
+          body: JSON.stringify({ youtubeLink: draft }),
+        });
+        if (res.ok) {
+          savedCount++;
+        } else {
+          const json = (await res.json().catch(() => null)) as { error?: string } | null;
+          failed.push(`${p.titleEn}: ${json?.error || 'Invalid URL'}`);
+        }
+      }
+      await loadOverview(true);
+      if (failed.length > 0) {
+        setErrorMsg(`Saved ${savedCount} playlist link(s). Failed: ${failed[0]}`);
+      } else {
+        setStatusMsg(`Saved YouTube links for ${savedCount} playlist${savedCount === 1 ? '' : 's'}.`);
+      }
+    } finally {
+      setYtBusy(false);
+    }
+  };
+
+  const handleNewVideoThumbUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    clearFeedback();
+    setNewVideoThumbUploading(true);
+    try {
+      const url = await uploadPhotoFile(file);
+      setNewVideoThumbnail(url);
+      setStatusMsg('Uploaded thumbnail photo for the new video.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not upload thumbnail image.');
+    } finally {
+      setNewVideoThumbUploading(false);
+    }
+  };
+
+  const handleNewPlaylistCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    clearFeedback();
+    setNewPlCoverUploading(true);
+    try {
+      const url = await uploadPhotoFile(file);
+      setNewPlCoverImage(url);
+      setStatusMsg('Uploaded cover photo for the new playlist.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not upload playlist cover.');
+    } finally {
+      setNewPlCoverUploading(false);
+    }
+  };
+
+  const parseMultiLineVideos = (raw: string) => {
+    return raw
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => {
+        const pipeIdx = line.indexOf('|');
+        if (pipeIdx > 0) {
+          const title = line.slice(0, pipeIdx).trim();
+          const youtubeLink = line.slice(pipeIdx + 1).trim();
+          return { title, youtubeLink };
+        }
+        return { title: '', youtubeLink: line };
+      });
+  };
+
+  const handleCreatePlaylist = async (e: React.FormEvent) => {
+    e.preventDefault();
+    clearFeedback();
+    setYtBusy(true);
+    try {
+      const videoLinks = parseMultiLineVideos(newPlVideoLines);
+      const res = await apiFetch('/api/admin/playlists', {
+        method: 'POST',
+        body: JSON.stringify({
+          titleEn: newPlTitleEn,
+          titleAr: newPlTitleAr || undefined,
+          kind: newPlKind,
+          category: newPlCategory,
+          coverImage: newPlCoverImage.trim() || undefined,
+          youtubeLink: newPlYtLink.trim() || undefined,
+          description: newPlDesc || undefined,
+          videoLinks,
+        }),
+      });
+      const json = (await res.json()) as {
+        error?: string;
+        playlist?: PlaylistItem;
+        addedVideosCount?: number;
+      };
+      if (res.ok && json.playlist) {
+        const epNote =
+          json.addedVideosCount && json.addedVideosCount > 0
+            ? ` with ${json.addedVideosCount} video${json.addedVideosCount === 1 ? '' : 's'}`
+            : '';
+        setStatusMsg(`Created ${newPlKind} "${json.playlist.titleEn}"${epNote}.`);
+        setNewPlTitleEn('');
+        setNewPlTitleAr('');
+        setNewPlYtLink('');
+        setNewPlCoverImage(DEFAULT_BOOK_COVER);
+        setNewPlDesc('');
+        setNewPlVideoLines('');
+        await loadOverview(true);
+      } else {
+        setErrorMsg(json.error || 'Could not create playlist.');
+      }
+    } catch {
+      setErrorMsg('Could not create playlist right now.');
+    } finally {
+      setYtBusy(false);
+    }
+  };
+
+  const handleDeletePlaylist = async (p: PlaylistItem) => {
+    clearFeedback();
+    try {
+      const res = await apiFetch(`/api/admin/playlists/${p.id}`, { method: 'DELETE' });
+      if (res.ok) {
+        setStatusMsg(`Deleted playlist "${p.titleEn}".`);
+        await loadOverview(true);
+      } else {
+        setErrorMsg('Could not delete playlist.');
+      }
+    } catch {
+      setErrorMsg('Could not delete playlist.');
+    }
+  };
+
+  const handleCreateVideo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    clearFeedback();
+    setYtBusy(true);
+    try {
+      const res = await apiFetch('/api/admin/videos', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: newVideoTitle,
+          titleAr: newVideoTitleAr || undefined,
+          youtubeLink: newVideoYtLink,
+          type: newVideoType,
+          category: newVideoCategory,
+          playlistId: newVideoPlaylistId ? Number(newVideoPlaylistId) : undefined,
+          thumbnail: newVideoThumbnail.trim() || undefined,
+          description: newVideoDesc || undefined,
+        }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (res.ok) {
+        setStatusMsg(`Added ${newVideoType} "${newVideoTitle}" with on-site YouTube player.`);
+        setNewVideoTitle('');
+        setNewVideoTitleAr('');
+        setNewVideoYtLink('');
+        setNewVideoThumbnail('');
+        setNewVideoDesc('');
+        await loadOverview(true);
+      } else {
+        setErrorMsg(json.error || 'Could not add video.');
+      }
+    } catch {
+      setErrorMsg('Could not add video right now.');
+    } finally {
+      setYtBusy(false);
+    }
+  };
+
+  const handleBulkAddVideos = async (e: React.FormEvent) => {
+    e.preventDefault();
+    clearFeedback();
+    const parsedLines = parseMultiLineVideos(bulkVideoLines);
+    if (parsedLines.length === 0) {
+      setErrorMsg('Paste at least one YouTube video or Shorts URL.');
+      return;
+    }
+
+    setYtBusy(true);
+    try {
+      const pid = bulkVideoPlaylistId ? Number(bulkVideoPlaylistId) : undefined;
+      const res = await apiFetch('/api/admin/videos/bulk', {
+        method: 'POST',
+        body: JSON.stringify({
+          items: parsedLines.map((entry) => ({
+            youtubeLink: entry.youtubeLink,
+            title: entry.title || undefined,
+            type: bulkVideoType,
+            category: bulkVideoCategory,
+            playlistId: pid,
+          })),
+        }),
+      });
+      const json = (await res.json()) as {
+        error?: string;
+        addedCount?: number;
+        skippedCount?: number;
+      };
+      if (res.ok) {
+        const added = json.addedCount ?? 0;
+        const skipped = json.skippedCount ?? 0;
+        setStatusMsg(
+          `Added ${added} new video link${added === 1 ? '' : 's'}${skipped > 0 ? ` (${skipped} duplicate or skipped)` : ''}.`,
+        );
+        if (added > 0) setBulkVideoLines('');
+        await loadOverview(true);
+      } else {
+        setErrorMsg(json.error || 'Could not import YouTube video links.');
+      }
+    } catch {
+      setErrorMsg('Could not import video links right now.');
+    } finally {
+      setYtBusy(false);
+    }
+  };
+
+  const handleDeleteVideo = async (v: VideoItem) => {
+    clearFeedback();
+    try {
+      const res = await apiFetch(`/api/admin/videos/${v.id}`, { method: 'DELETE' });
+      if (res.ok) {
+        setStatusMsg(`Deleted "${v.title}".`);
+        await loadOverview(true);
+      } else {
+        setErrorMsg('Could not delete video.');
+      }
+    } catch {
+      setErrorMsg('Could not delete video.');
     }
   };
 
@@ -526,7 +1023,7 @@ export function AdminPage() {
       setWorkCoverImage(DEFAULT_BOOK_COVER);
       setWorkYoutubeLink('');
       setWorkDesc('');
-      await loadOverview();
+      await loadOverview(true);
     } else {
       setErrorMsg(json.error || 'Could not create work.');
     }
@@ -556,7 +1053,7 @@ export function AdminPage() {
       setChapterMd('');
       setChapterAr('');
       setChapterYtId('');
-      await loadOverview();
+      await loadOverview(true);
     } else {
       setErrorMsg(json.error || 'Could not add chapter.');
     }
@@ -578,7 +1075,7 @@ export function AdminPage() {
     if (res.ok && json.imported) {
       setStatusMsg(`Imported "${json.work?.titleEn}" as a Library Work.`);
       setPlaylistInput('');
-      await loadOverview();
+      await loadOverview(true);
     } else {
       setErrorMsg(json.reason || json.error || 'Playlist import skipped.');
     }
@@ -589,7 +1086,7 @@ export function AdminPage() {
       method: 'PUT',
       body: JSON.stringify({ isVisibleOnHome: !sec.isVisibleOnHome }),
     });
-    await loadOverview();
+    await loadOverview(true);
   };
 
   const toggleWorkFeatured = async (work: Work) => {
@@ -597,17 +1094,54 @@ export function AdminPage() {
       method: 'PUT',
       body: JSON.stringify({ isFeatured: !work.isFeatured }),
     });
-    await loadOverview();
+    await loadOverview(true);
   };
 
   const deleteWork = async (id: number) => {
     await apiFetch(`/api/admin/works/${id}`, { method: 'DELETE' });
-    await loadOverview();
+    await loadOverview(true);
   };
 
   const markMessageRead = async (id: number) => {
     await apiFetch(`/api/admin/messages/${id}`, { method: 'PATCH' });
-    await loadOverview();
+    await loadOverview(true);
+  };
+
+  const handleDownloadFullBackup = async () => {
+    clearFeedback();
+    setBackupBusy(true);
+    try {
+      const res = await apiFetch('/api/admin/backup');
+      if (!res.ok) {
+        const contentType = res.headers.get('content-type') || '';
+        const errJson = contentType.includes('application/json')
+          ? ((await res.json()) as { error?: string })
+          : null;
+        setErrorMsg(errJson?.error || 'Could not export full database backup.');
+        return;
+      }
+
+      const blob = await res.blob();
+      const disposition = res.headers.get('content-disposition') || '';
+      const match = disposition.match(/filename="([^"]+)"/);
+      const fileName =
+        match?.[1] || `islam-script-backup-${new Date().toISOString().slice(0, 10)}.json`;
+
+      const objectUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = objectUrl;
+      anchor.download = fileName;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(objectUrl);
+
+      setStatusMsg(`Downloaded full database backup (${fileName}).`);
+    } catch {
+      setErrorMsg('Unable to download database backup right now.');
+    } finally {
+      setBackupBusy(false);
+    }
   };
 
   const currentHeroPreview = heroUrlInput.trim() || data?.channelStats?.bannerUrl || DEFAULT_HERO_IMAGE;
@@ -624,14 +1158,41 @@ export function AdminPage() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleSyncYoutube}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-md bg-[#14532D] text-white text-xs font-medium hover:bg-[#166534]"
-        >
-          <RefreshCw className="w-4 h-4" />
-          <span>Sync YouTube Data API</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() =>
+              openCoverModal({
+                mode: 'logo',
+                title: 'Site Logo (Header & Footer)',
+                currentUrl: logoUrlInput || '',
+              })
+            }
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-md bg-[#FAF9F6] border border-[#14532D]/40 text-xs font-semibold text-[#14532D] hover:border-[#14532D]"
+          >
+            <ImageIcon className="w-4 h-4" />
+            <span>Change Site Logo</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={backupBusy}
+            onClick={handleDownloadFullBackup}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-md bg-[#1C1917] text-white text-xs font-semibold hover:bg-[#292524] disabled:opacity-60 transition-colors"
+          >
+            <Download className="w-4 h-4" />
+            <span>{backupBusy ? 'Preparing Backup…' : 'Download Full Backup (JSON)'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleSyncYoutube}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-md bg-[#14532D] text-white text-xs font-medium hover:bg-[#166534]"
+          >
+            <RefreshCw className="w-4 h-4" />
+            <span>Sync YouTube Data API</span>
+          </button>
+        </div>
       </div>
 
       {statusMsg && (
@@ -658,22 +1219,44 @@ export function AdminPage() {
               Change book covers individually or across all books, and attach YouTube video or playlist URLs that play directly on Islam Script.
             </p>
           </div>
-          {data && data.works.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() =>
-                openCoverModal({
-                  mode: 'bulk_works',
-                  title: `All Books (${data.works.length})`,
-                  currentUrl: data.works[0]?.coverImage || DEFAULT_BOOK_COVER,
-                })
-              }
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-[#FAF9F6] border border-[#14532D]/30 text-xs font-medium text-[#14532D] hover:border-[#14532D]"
+              onClick={() => {
+                setPhotoTab('videos');
+                document.getElementById('admin-media-links')?.scrollIntoView({ behavior: 'smooth' });
+              }}
+              className="px-3 py-2 rounded-md bg-[#FAF9F6] border border-[#E6E1D6] text-xs font-medium text-[#1C1917] hover:border-[#14532D]"
             >
-              <ImageIcon className="w-3.5 h-3.5" />
-              <span>Apply Cover to All Books</span>
+              Videos &amp; Shorts ({data?.videos.length ?? 0})
             </button>
-          )}
+            <button
+              type="button"
+              onClick={() => {
+                setPhotoTab('playlists');
+                document.getElementById('admin-media-links')?.scrollIntoView({ behavior: 'smooth' });
+              }}
+              className="px-3 py-2 rounded-md bg-[#FAF9F6] border border-[#E6E1D6] text-xs font-medium text-[#1C1917] hover:border-[#14532D]"
+            >
+              Playlists &amp; Podcasts ({data?.playlists.length ?? 0})
+            </button>
+            {data && data.works.length > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  openCoverModal({
+                    mode: 'bulk_works',
+                    title: `All Books (${data.works.length})`,
+                    currentUrl: data.works[0]?.coverImage || DEFAULT_BOOK_COVER,
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-[#FAF9F6] border border-[#14532D]/30 text-xs font-medium text-[#14532D] hover:border-[#14532D]"
+              >
+                <ImageIcon className="w-3.5 h-3.5" />
+                <span>Apply Cover to All Books</span>
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="divide-y divide-[#E6E1D6] border border-[#E6E1D6] rounded-lg overflow-hidden">
@@ -888,16 +1471,19 @@ export function AdminPage() {
         </div>
       </section>
 
-      {/* SITE & BOOK PHOTOS MANAGER */}
-      <section className="bg-white border border-[#E6E1D6] rounded-xl p-6 space-y-6">
+      {/* ALL PHOTOS, COVERS & YOUTUBE LINKS MANAGER */}
+      <section
+        id="admin-media-links"
+        className="bg-white border border-[#E6E1D6] rounded-xl p-6 space-y-6 scroll-mt-20"
+      >
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h2 className="font-display text-xl font-semibold text-[#1C1917] flex items-center gap-2">
               <ImageIcon className="w-5 h-5 text-[#14532D]" />
-              <span>Site &amp; Book Photos</span>
+              <span>All Photos, Covers &amp; YouTube Links</span>
             </h2>
             <p className="text-xs text-[#78716C] mt-1">
-              Upload an image from your device (JPG, PNG, WebP, GIF up to 5 MB), paste an image URL, or pick a built-in cover.
+              Edit every book cover, site photo, logo, video thumbnail, and add or update YouTube links across all books, playlists, podcasts, and videos.
             </p>
           </div>
 
@@ -906,6 +1492,7 @@ export function AdminPage() {
               [
                 { key: 'books', label: `Books (${data?.works.length ?? 0})` },
                 { key: 'hero', label: 'Homepage Hero' },
+                { key: 'logo', label: 'Site Logo' },
                 { key: 'playlists', label: `Playlists & Podcasts (${data?.playlists.length ?? 0})` },
                 { key: 'videos', label: `Videos & Shorts (${data?.videos.length ?? 0})` },
               ] as const
@@ -1067,91 +1654,617 @@ export function AdminPage() {
           </div>
         )}
 
+        {/* SITE LOGO TAB */}
+        {photoTab === 'logo' && (
+          <div className="grid grid-cols-1 md:grid-cols-[180px_1fr] gap-6 items-start p-4 rounded-lg border border-[#E6E1D6] bg-[#FAF9F6]">
+            <div className="w-[140px] h-[140px] mx-auto md:mx-0 rounded-lg overflow-hidden border border-[#E6E1D6] bg-white flex flex-col items-center justify-center gap-2 p-3">
+              <IslamScriptEmblem size={64} srcOverride={logoUrlInput.trim() || null} />
+              <span className="text-[11px] text-[#78716C]">
+                {logoUrlInput.trim() ? 'Custom Logo' : 'Default Emblem'}
+              </span>
+            </div>
+
+            <div className="space-y-3">
+              <h3 className="font-display text-base font-semibold text-[#1C1917]">
+                Site Logo (Header &amp; Footer)
+              </h3>
+              <p className="text-xs text-[#78716C]">
+                Upload a square logo from your device or paste an image URL to replace the emblem in the top navigation bar and footer.
+              </p>
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-white border border-[#E6E1D6] text-xs font-medium text-[#1C1917] hover:border-[#14532D] cursor-pointer">
+                  <Upload className="w-3.5 h-3.5 text-[#14532D]" />
+                  <span>{logoBusy ? 'Uploading…' : 'Upload New Logo'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleLogoUpload}
+                    disabled={logoBusy}
+                    className="sr-only"
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={logoBusy}
+                  onClick={() => handleSaveLogoUrl('')}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md bg-white border border-[#E6E1D6] text-xs text-[#44403C] hover:border-[#B8B0A0]"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset to Default Emblem</span>
+                </button>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={logoUrlInput}
+                  onChange={(e) => setLogoUrlInput(e.target.value)}
+                  placeholder="Or paste logo image URL (https://... or /uploads/...)"
+                  className="flex-1 px-3.5 py-2 rounded-md bg-white border border-[#E6E1D6] text-sm text-[#1C1917]"
+                />
+                <button
+                  type="button"
+                  disabled={logoBusy}
+                  onClick={() => handleSaveLogoUrl()}
+                  className="px-4 py-2 rounded-md bg-[#14532D] text-white text-xs font-medium hover:bg-[#166534] whitespace-nowrap"
+                >
+                  Save Logo
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* PLAYLISTS & PODCASTS TAB */}
         {photoTab === 'playlists' && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {data?.playlists.map((p) => (
-              <div
-                key={p.id}
-                className="flex items-center gap-3.5 p-3 rounded-lg border border-[#E6E1D6] bg-[#FAF9F6]"
-              >
-                <div className="w-20 h-14 shrink-0 rounded overflow-hidden border border-[#E6E1D6] bg-white">
-                  <MediaImage
-                    src={p.coverImage}
-                    alt={p.titleEn}
-                    fallbackTitle={p.titleEn}
-                    className="w-full h-full object-cover"
+          <div className="space-y-6">
+            <form
+              onSubmit={handleCreatePlaylist}
+              className="p-5 rounded-lg bg-[#FAF9F6] border border-[#E6E1D6] space-y-3"
+            >
+              <div className="text-xs font-semibold uppercase tracking-wider text-[#14532D] flex items-center gap-1.5">
+                <Plus className="w-3.5 h-3.5" />
+                <span>Create New Playlist, Course, or Podcast Series</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <input
+                  type="text"
+                  required
+                  placeholder="English Title (e.g. Seerah Series)"
+                  value={newPlTitleEn}
+                  onChange={(e) => setNewPlTitleEn(e.target.value)}
+                  className="px-3 py-2 rounded bg-white border border-[#E6E1D6] text-sm text-[#1C1917]"
+                />
+                <input
+                  type="text"
+                  dir="rtl"
+                  placeholder="العنوان بالعربية (اختياري)"
+                  value={newPlTitleAr}
+                  onChange={(e) => setNewPlTitleAr(e.target.value)}
+                  className="px-3 py-2 rounded bg-white border border-[#E6E1D6] text-sm text-[#1C1917] font-arabic"
+                />
+                <select
+                  value={newPlKind}
+                  onChange={(e) => setNewPlKind(e.target.value as 'playlist' | 'course' | 'podcast')}
+                  className="px-3 py-2 rounded bg-white border border-[#E6E1D6] text-sm text-[#1C1917]"
+                >
+                  <option value="playlist">Playlist</option>
+                  <option value="course">Structured Course</option>
+                  <option value="podcast">Podcast Series</option>
+                </select>
+                <select
+                  value={newPlCategory}
+                  onChange={(e) => setNewPlCategory(e.target.value)}
+                  className="px-3 py-2 rounded bg-white border border-[#E6E1D6] text-sm text-[#1C1917]"
+                >
+                  {[
+                    "Qur'an",
+                    "Qur'an & Tafsir",
+                    'Hadith',
+                    'Hadith & Fiqh',
+                    'Messengers & Prophets',
+                    'Scholars & Thought',
+                    'History & Geopolitics',
+                    'Philosophy & Human Nature',
+                    'Sufism',
+                    'Comparative Religion',
+                    'Science & Cosmos',
+                  ].map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                <input
+                  type="text"
+                  placeholder="Main YouTube Playlist or Video URL (optional — plays on series page)"
+                  value={newPlYtLink}
+                  onChange={(e) => setNewPlYtLink(e.target.value)}
+                  className="px-3 py-2 rounded bg-white border border-[#E6E1D6] text-sm text-[#1C1917]"
+                />
+                <div className="flex items-center gap-2">
+                  <div className="w-10 h-10 shrink-0 rounded overflow-hidden border border-[#E6E1D6] bg-white">
+                    <MediaImage
+                      src={newPlCoverImage}
+                      alt="New playlist cover preview"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    placeholder="Cover image URL or upload"
+                    value={newPlCoverImage}
+                    onChange={(e) => setNewPlCoverImage(e.target.value)}
+                    className="flex-1 px-3 py-2 rounded bg-white border border-[#E6E1D6] text-xs text-[#1C1917]"
                   />
-                </div>
-                <div className="min-w-0 flex-1 space-y-1.5">
-                  <div className="text-sm font-medium text-[#1C1917] line-clamp-1">
-                    {p.titleEn}
-                  </div>
-                  <div className="text-xs text-[#78716C] truncate">
-                    {p.isPodcast ? 'Podcast' : p.isCourse ? 'Course' : 'Playlist'} · {p.category}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openCoverModal({
-                        mode: 'playlist',
-                        id: p.id,
-                        title: p.titleEn,
-                        currentUrl: p.coverImage || DEFAULT_BOOK_COVER,
-                      })
-                    }
-                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-white border border-[#E6E1D6] text-xs font-medium text-[#14532D] hover:border-[#14532D]"
-                  >
-                    <ImageIcon className="w-3.5 h-3.5" />
-                    <span>Change Photo</span>
-                  </button>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded bg-white border border-[#E6E1D6] text-xs font-medium text-[#14532D] hover:border-[#14532D] cursor-pointer shrink-0">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{newPlCoverUploading ? 'Uploading…' : 'Upload Photo'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleNewPlaylistCoverUpload}
+                      disabled={newPlCoverUploading}
+                      className="sr-only"
+                    />
+                  </label>
                 </div>
               </div>
-            ))}
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                <textarea
+                  rows={3}
+                  placeholder="Description (optional)"
+                  value={newPlDesc}
+                  onChange={(e) => setNewPlDesc(e.target.value)}
+                  className="px-3 py-2 rounded bg-white border border-[#E6E1D6] text-xs text-[#1C1917]"
+                />
+                <textarea
+                  rows={3}
+                  placeholder={
+                    'Optional episode video links (one per line):\nhttps://www.youtube.com/watch?v=...\nPart 2 Title | https://youtu.be/...'
+                  }
+                  value={newPlVideoLines}
+                  onChange={(e) => setNewPlVideoLines(e.target.value)}
+                  className="px-3 py-2 rounded bg-white border border-[#E6E1D6] text-xs text-[#1C1917]"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={ytBusy}
+                className="px-4 py-2 rounded-md bg-[#14532D] text-white text-xs font-medium hover:bg-[#166534] disabled:opacity-60"
+              >
+                Create Playlist / Series
+              </button>
+            </form>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-lg bg-[#FAF9F6] border border-[#E6E1D6]">
+              <div className="text-xs text-[#44403C]">
+                Edit photos and YouTube links on any playlist or series below, or paste multiple links and save them together.
+              </div>
+              <button
+                type="button"
+                disabled={ytBusy}
+                onClick={handleSaveAllPlaylistLinks}
+                className="px-4 py-2 rounded-md bg-[#14532D] text-white text-xs font-medium hover:bg-[#166534] disabled:opacity-60"
+              >
+                Save All Modified Playlist Links
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {data?.playlists.map((p) => {
+                const hasRealYt = Boolean(getWorkYouTubeEmbed(p.youtubePlaylistId));
+                return (
+                  <div
+                    key={p.id}
+                    className="p-4 rounded-lg border border-[#E6E1D6] bg-[#FAF9F6] space-y-3"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div className="w-20 h-14 shrink-0 rounded overflow-hidden border border-[#E6E1D6] bg-white">
+                          <MediaImage
+                            src={p.coverImage}
+                            alt={p.titleEn}
+                            fallbackTitle={p.titleEn}
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="text-sm font-medium text-[#1C1917] line-clamp-1">
+                            {p.titleEn}
+                          </div>
+                          <div className="text-xs text-[#78716C] flex flex-wrap items-center gap-1.5">
+                            <span>
+                              {p.isPodcast ? 'Podcast' : p.isCourse ? 'Course' : 'Playlist'} · {p.category}
+                            </span>
+                            <span>·</span>
+                            <span className={hasRealYt ? 'text-[#14532D] font-medium' : ''}>
+                              {hasRealYt ? 'YouTube linked' : 'No YouTube link yet'}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openCoverModal({
+                              mode: 'playlist',
+                              id: p.id,
+                              title: p.titleEn,
+                              currentUrl: p.coverImage || DEFAULT_BOOK_COVER,
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-white border border-[#E6E1D6] text-xs font-medium text-[#14532D] hover:border-[#14532D]"
+                        >
+                          <ImageIcon className="w-3.5 h-3.5" />
+                          <span>Change Photo</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePlaylist(p)}
+                          aria-label={`Delete ${p.titleEn}`}
+                          className="p-1.5 text-red-600 hover:text-red-500"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        value={playlistLinksDraft[p.id] ?? ''}
+                        onChange={(e) =>
+                          setPlaylistLinksDraft((prev) => ({ ...prev, [p.id]: e.target.value }))
+                        }
+                        placeholder="YouTube video or playlist URL (plays on site)"
+                        className="flex-1 px-3 py-1.5 rounded bg-white border border-[#E6E1D6] text-xs text-[#1C1917]"
+                      />
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={ytBusy}
+                          onClick={() => handleSavePlaylistYoutubeLink(p, false)}
+                          className="px-3 py-1.5 rounded bg-[#14532D] text-white text-xs font-medium hover:bg-[#166534] disabled:opacity-60"
+                        >
+                          {hasRealYt ? 'Update Link' : 'Add YouTube Link'}
+                        </button>
+                        {hasRealYt && (
+                          <button
+                            type="button"
+                            disabled={ytBusy}
+                            onClick={() => handleSavePlaylistYoutubeLink(p, true)}
+                            className="px-2.5 py-1.5 rounded bg-white border border-[#E6E1D6] text-xs text-[#991B1B]"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
 
         {/* VIDEOS & SHORTS TAB */}
         {photoTab === 'videos' && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {data?.videos.map((v) => (
-              <div
-                key={v.id}
-                className="flex items-center gap-3.5 p-3 rounded-lg border border-[#E6E1D6] bg-[#FAF9F6]"
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <form
+                onSubmit={handleCreateVideo}
+                className="p-4 rounded-lg bg-[#FAF9F6] border border-[#E6E1D6] space-y-3"
               >
-                <div className="w-20 h-14 shrink-0 rounded overflow-hidden border border-[#E6E1D6] bg-white">
-                  <MediaImage
-                    src={v.thumbnail}
-                    alt={v.title}
-                    fallbackTitle={v.title}
-                    className="w-full h-full object-cover"
+                <div className="text-xs font-semibold uppercase tracking-wider text-[#14532D] flex items-center gap-1.5">
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Single Video / Short with Photo</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <input
+                    type="text"
+                    required
+                    placeholder="Video Title"
+                    value={newVideoTitle}
+                    onChange={(e) => setNewVideoTitle(e.target.value)}
+                    className="px-3 py-2 rounded bg-white border border-[#E6E1D6] text-sm text-[#1C1917]"
+                  />
+                  <input
+                    type="text"
+                    required
+                    placeholder="YouTube Video or Shorts URL"
+                    value={newVideoYtLink}
+                    onChange={(e) => setNewVideoYtLink(e.target.value)}
+                    className="px-3 py-2 rounded bg-white border border-[#E6E1D6] text-sm text-[#1C1917]"
+                  />
+                  <select
+                    value={newVideoType}
+                    onChange={(e) =>
+                      setNewVideoType(e.target.value as 'video' | 'short' | 'podcast' | 'course')
+                    }
+                    className="px-3 py-2 rounded bg-white border border-[#E6E1D6] text-sm text-[#1C1917]"
+                  >
+                    <option value="video">Video / Documentary</option>
+                    <option value="short">Short</option>
+                    <option value="podcast">Podcast Episode</option>
+                    <option value="course">Course Lesson</option>
+                  </select>
+                  <select
+                    value={newVideoCategory}
+                    onChange={(e) => setNewVideoCategory(e.target.value)}
+                    className="px-3 py-2 rounded bg-white border border-[#E6E1D6] text-sm text-[#1C1917]"
+                  >
+                    {[
+                      'Battles & History',
+                      'Geopolitics',
+                      "Qur'an",
+                      'Hadith',
+                      'Scholars',
+                      'Philosophy',
+                      'Science',
+                    ].map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <select
+                    value={newVideoPlaylistId}
+                    onChange={(e) => setNewVideoPlaylistId(e.target.value)}
+                    className="px-3 py-2 rounded bg-white border border-[#E6E1D6] text-xs text-[#1C1917]"
+                  >
+                    <option value="">No Playlist / Series (Standalone)</option>
+                    {data?.playlists.map((pl) => (
+                      <option key={pl.id} value={pl.id}>
+                        Attach to: {pl.titleEn}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    dir="rtl"
+                    placeholder="العنوان بالعربية (اختياري)"
+                    value={newVideoTitleAr}
+                    onChange={(e) => setNewVideoTitleAr(e.target.value)}
+                    className="px-3 py-2 rounded bg-white border border-[#E6E1D6] text-sm text-[#1C1917] font-arabic"
                   />
                 </div>
-                <div className="min-w-0 flex-1 space-y-1.5">
-                  <div className="text-sm font-medium text-[#1C1917] line-clamp-1">
-                    {v.title}
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    placeholder="Custom Thumbnail URL (optional — auto-uses YouTube)"
+                    value={newVideoThumbnail}
+                    onChange={(e) => setNewVideoThumbnail(e.target.value)}
+                    className="flex-1 px-3 py-2 rounded bg-white border border-[#E6E1D6] text-xs text-[#1C1917]"
+                  />
+                  <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded bg-white border border-[#E6E1D6] text-xs font-medium text-[#14532D] hover:border-[#14532D] cursor-pointer shrink-0">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{newVideoThumbUploading ? 'Uploading…' : 'Upload Photo'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleNewVideoThumbUpload}
+                      disabled={newVideoThumbUploading}
+                      className="sr-only"
+                    />
+                  </label>
+                </div>
+
+                <input
+                  type="text"
+                  placeholder="Short description (optional)"
+                  value={newVideoDesc}
+                  onChange={(e) => setNewVideoDesc(e.target.value)}
+                  className="w-full px-3 py-2 rounded bg-white border border-[#E6E1D6] text-xs text-[#1C1917]"
+                />
+
+                <button
+                  type="submit"
+                  disabled={ytBusy}
+                  className="px-4 py-2 rounded-md bg-[#14532D] text-white text-xs font-medium hover:bg-[#166534] disabled:opacity-60"
+                >
+                  Add Video to Site
+                </button>
+              </form>
+
+              <form
+                onSubmit={handleBulkAddVideos}
+                className="p-4 rounded-lg bg-[#FAF9F6] border border-[#E6E1D6] space-y-3 flex flex-col justify-between"
+              >
+                <div className="space-y-3">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-[#14532D] flex items-center gap-1.5">
+                    <Video className="w-3.5 h-3.5" />
+                    <span>Add Multiple Video Links at Once</span>
                   </div>
-                  <div className="text-xs text-[#78716C] truncate uppercase">
-                    {v.type} · {v.category}
+                  <p className="text-xs text-[#78716C]">
+                    Paste up to 50 YouTube links (one per line). Optionally prefix a title:{' '}
+                    <span className="font-medium text-[#44403C]">Episode Title | https://youtu.be/...</span>
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <select
+                      value={bulkVideoType}
+                      onChange={(e) =>
+                        setBulkVideoType(e.target.value as 'video' | 'short' | 'podcast' | 'course')
+                      }
+                      className="px-2.5 py-2 rounded bg-white border border-[#E6E1D6] text-xs text-[#1C1917]"
+                    >
+                      <option value="video">Video</option>
+                      <option value="short">Short</option>
+                      <option value="podcast">Podcast Episode</option>
+                      <option value="course">Course Lesson</option>
+                    </select>
+                    <select
+                      value={bulkVideoCategory}
+                      onChange={(e) => setBulkVideoCategory(e.target.value)}
+                      className="px-2.5 py-2 rounded bg-white border border-[#E6E1D6] text-xs text-[#1C1917]"
+                    >
+                      {[
+                        'Battles & History',
+                        'Geopolitics',
+                        "Qur'an",
+                        'Hadith',
+                        'Scholars',
+                        'Philosophy',
+                        'Science',
+                      ].map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={bulkVideoPlaylistId}
+                      onChange={(e) => setBulkVideoPlaylistId(e.target.value)}
+                      className="px-2.5 py-2 rounded bg-white border border-[#E6E1D6] text-xs text-[#1C1917]"
+                    >
+                      <option value="">Standalone (No Playlist)</option>
+                      {data?.playlists.map((pl) => (
+                        <option key={pl.id} value={pl.id}>
+                          {pl.titleEn}
+                        </option>
+                      ))}
+                    </select>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openCoverModal({
-                        mode: 'video',
-                        id: v.id,
-                        title: v.title,
-                        currentUrl: v.thumbnail || DEFAULT_BOOK_COVER,
-                      })
+                  <textarea
+                    rows={5}
+                    placeholder={
+                      'https://www.youtube.com/watch?v=...\nPart 2 Title | https://youtu.be/...\nhttps://www.youtube.com/shorts/...'
                     }
-                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-white border border-[#E6E1D6] text-xs font-medium text-[#14532D] hover:border-[#14532D]"
+                    value={bulkVideoLines}
+                    onChange={(e) => setBulkVideoLines(e.target.value)}
+                    className="w-full px-3 py-2 rounded bg-white border border-[#E6E1D6] text-xs text-[#1C1917]"
+                  />
+                </div>
+                <div>
+                  <button
+                    type="submit"
+                    disabled={ytBusy}
+                    className="px-4 py-2 rounded-md bg-[#1C1917] text-white text-xs font-medium hover:bg-[#14532D] disabled:opacity-60"
                   >
-                    <ImageIcon className="w-3.5 h-3.5" />
-                    <span>Change Thumbnail</span>
+                    Add All Listed Video Links
                   </button>
                 </div>
+              </form>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-lg bg-[#FAF9F6] border border-[#E6E1D6]">
+              <div className="text-xs text-[#44403C]">
+                Edit photos and YouTube URLs across all {data?.videos.length ?? 0} videos below, or click Save All after pasting multiple links.
               </div>
-            ))}
+              <button
+                type="button"
+                disabled={ytBusy}
+                onClick={handleSaveAllVideoLinks}
+                className="px-4 py-2 rounded-md bg-[#14532D] text-white text-xs font-medium hover:bg-[#166534] disabled:opacity-60"
+              >
+                Save All Modified Video Links
+              </button>
+            </div>
+
+            <div className="divide-y divide-[#E6E1D6] border border-[#E6E1D6] rounded-lg overflow-hidden">
+              {data?.videos.map((v) => {
+                const hasRealYt = isRealYouTubeId(v.youtubeVideoId);
+                return (
+                  <div key={v.id} className="p-4 bg-white space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div className="w-20 h-14 shrink-0 rounded overflow-hidden border border-[#E6E1D6] bg-[#FAF9F6]">
+                          <MediaImage
+                            src={v.thumbnail}
+                            alt={v.title}
+                            fallbackTitle={v.title}
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium text-[#1C1917] line-clamp-1">
+                            {v.title}
+                          </div>
+                          <div className="text-xs text-[#78716C] flex flex-wrap items-center gap-1.5">
+                            <span className="uppercase">{v.type}</span>
+                            <span>·</span>
+                            <span>{v.category}</span>
+                            <span>·</span>
+                            <span className={hasRealYt ? 'text-[#14532D] font-medium' : ''}>
+                              {hasRealYt ? 'YouTube video linked' : 'No YouTube link yet'}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openCoverModal({
+                              mode: 'video',
+                              id: v.id,
+                              title: v.title,
+                              currentUrl: v.thumbnail || DEFAULT_BOOK_COVER,
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-white border border-[#E6E1D6] text-xs font-medium text-[#14532D] hover:border-[#14532D]"
+                        >
+                          <ImageIcon className="w-3.5 h-3.5" />
+                          <span>Change Photo</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteVideo(v)}
+                          aria-label={`Delete ${v.title}`}
+                          className="p-1.5 text-red-600 hover:text-red-500"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        value={videoLinksDraft[v.id] ?? ''}
+                        onChange={(e) =>
+                          setVideoLinksDraft((prev) => ({ ...prev, [v.id]: e.target.value }))
+                        }
+                        placeholder="Paste YouTube video or Shorts URL (youtube.com/watch?v=... or youtu.be/...)"
+                        className="flex-1 px-3 py-1.5 rounded bg-[#FAF9F6] border border-[#E6E1D6] text-xs text-[#1C1917]"
+                      />
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={ytBusy}
+                          onClick={() => handleSaveVideoYoutubeLink(v, false)}
+                          className="px-3.5 py-1.5 rounded bg-[#14532D] text-white text-xs font-medium hover:bg-[#166534] disabled:opacity-60"
+                        >
+                          {hasRealYt ? 'Update YouTube Link' : 'Add YouTube Link'}
+                        </button>
+                        {hasRealYt && (
+                          <button
+                            type="button"
+                            disabled={ytBusy}
+                            onClick={() => handleSaveVideoYoutubeLink(v, true)}
+                            className="px-2.5 py-1.5 rounded border border-[#E6E1D6] text-xs text-[#991B1B]"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
       </section>
@@ -1486,12 +2599,29 @@ export function AdminPage() {
         )}
       </section>
 
+      {(statusMsg || errorMsg) && (
+        <div
+          role="status"
+          className={`fixed bottom-5 right-5 z-40 max-w-sm px-4 py-3 rounded-lg shadow-lg border text-xs font-medium ${
+            errorMsg
+              ? 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]'
+              : 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
+          }`}
+        >
+          {errorMsg || statusMsg}
+        </div>
+      )}
+
       <CoverEditorModal
         target={coverModalTarget}
         onClose={() => setCoverModalTarget(null)}
-        onSaved={(_newUrl, message) => {
+        onSaved={(newUrl, message) => {
+          if (coverModalTarget?.mode === 'logo') {
+            setLogoUrl(newUrl || null);
+            setLogoUrlInput(newUrl || '');
+          }
           setStatusMsg(message);
-          void loadOverview();
+          void loadOverview(true);
         }}
       />
     </div>

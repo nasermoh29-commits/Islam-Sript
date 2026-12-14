@@ -85,7 +85,7 @@ const PORT = Number(process.env['PORT'] || '3000');
 
 app.set('trust proxy', 1);
 app.use(cookieParser());
-app.use('/api/admin/upload-image', express.json({ limit: '8mb' }));
+app.use('/api/admin/upload-image', express.json({ limit: '12mb' }));
 app.use(express.json({ limit: '1mb' }));
 
 // Security headers
@@ -679,6 +679,19 @@ app.post('/api/auth/logout', async (req: Request, res: Response) => {
 // ────────────────────────────────────────────────────────────
 // PUBLIC CONTENT ENDPOINTS (HOME, SEARCH, LIBRARY, MEDIA)
 // ────────────────────────────────────────────────────────────
+
+app.get('/api/site-branding', async (_req, res) => {
+  try {
+    const statsRows = await db.select().from(channelStats).limit(1);
+    res.json({
+      logoUrl: statsRows[0]?.avatarUrl ?? null,
+      bannerUrl: statsRows[0]?.bannerUrl ?? null,
+    });
+  } catch (err) {
+    console.error('Site branding API error:', err);
+    res.json({ logoUrl: null, bannerUrl: null });
+  }
+});
 
 app.get('/api/home', async (req: AuthRequest, res) => {
   try {
@@ -1983,6 +1996,132 @@ app.get('/api/admin/overview', requireAdmin, async (_req, res) => {
   }
 });
 
+app.get('/api/admin/backup', requireAdmin, async (_req, res) => {
+  try {
+    const [
+      usersRows,
+      verificationTokensRows,
+      sessionsRows,
+      channelStatsRows,
+      sectionsRows,
+      worksRows,
+      chaptersRows,
+      playlistsRows,
+      videosRows,
+      savedWorksRows,
+      savedPlaylistsRows,
+      savedVideosRows,
+      readingProgressRows,
+      bookmarksRows,
+      notesRows,
+      watchProgressRows,
+      contactMessagesRows,
+      newsletterSubscribersRows,
+    ] = await Promise.all([
+      db
+        .select({
+          id: users.id,
+          uid: users.uid,
+          name: users.name,
+          email: users.email,
+          image: users.image,
+          provider: users.provider,
+          googleId: users.googleId,
+          emailVerified: users.emailVerified,
+          role: users.role,
+          createdAt: users.createdAt,
+          updatedAt: users.updatedAt,
+        })
+        .from(users)
+        .orderBy(asc(users.id)),
+      db
+        .select({
+          id: verificationTokens.id,
+          userId: verificationTokens.userId,
+          type: verificationTokens.type,
+          expiresAt: verificationTokens.expiresAt,
+          codeExpiresAt: verificationTokens.codeExpiresAt,
+          usedAt: verificationTokens.usedAt,
+          attempts: verificationTokens.attempts,
+          createdAt: verificationTokens.createdAt,
+        })
+        .from(verificationTokens)
+        .orderBy(asc(verificationTokens.id)),
+      db
+        .select({
+          userId: sessions.userId,
+          rememberMe: sessions.rememberMe,
+          expiresAt: sessions.expiresAt,
+          createdAt: sessions.createdAt,
+        })
+        .from(sessions)
+        .orderBy(asc(sessions.createdAt)),
+      db.select().from(channelStats).orderBy(asc(channelStats.id)),
+      db.select().from(sections).orderBy(asc(sections.id)),
+      db.select().from(works).orderBy(asc(works.id)),
+      db.select().from(chapters).orderBy(asc(chapters.id)),
+      db.select().from(playlists).orderBy(asc(playlists.id)),
+      db.select().from(videos).orderBy(asc(videos.id)),
+      db.select().from(savedWorks).orderBy(asc(savedWorks.id)),
+      db.select().from(savedPlaylists).orderBy(asc(savedPlaylists.id)),
+      db.select().from(savedVideos).orderBy(asc(savedVideos.id)),
+      db.select().from(readingProgress).orderBy(asc(readingProgress.id)),
+      db.select().from(bookmarks).orderBy(asc(bookmarks.id)),
+      db.select().from(notes).orderBy(asc(notes.id)),
+      db.select().from(watchProgress).orderBy(asc(watchProgress.id)),
+      db.select().from(contactMessages).orderBy(asc(contactMessages.id)),
+      db.select().from(newsletterSubscribers).orderBy(asc(newsletterSubscribers.id)),
+    ]);
+
+    const tables = {
+      users: usersRows,
+      verification_tokens: verificationTokensRows,
+      sessions: sessionsRows,
+      channel_stats: channelStatsRows,
+      sections: sectionsRows,
+      works: worksRows,
+      chapters: chaptersRows,
+      playlists: playlistsRows,
+      videos: videosRows,
+      saved_works: savedWorksRows,
+      saved_playlists: savedPlaylistsRows,
+      saved_videos: savedVideosRows,
+      reading_progress: readingProgressRows,
+      bookmarks: bookmarksRows,
+      notes: notesRows,
+      watch_progress: watchProgressRows,
+      contact_messages: contactMessagesRows,
+      newsletter_subscribers: newsletterSubscribersRows,
+    };
+
+    const recordCounts = Object.fromEntries(
+      Object.entries(tables).map(([tableName, rows]) => [tableName, rows.length]),
+    );
+
+    const exportedAt = new Date().toISOString();
+    const dateStamp = exportedAt.slice(0, 10);
+    const backupPayload = {
+      app: 'Islam Script',
+      database: 'postgresql',
+      exportedAt,
+      tableCount: Object.keys(tables).length,
+      recordCounts,
+      tables,
+    };
+
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="islam-script-backup-${dateStamp}.json"`,
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(JSON.stringify(backupPayload, null, 2));
+  } catch (err) {
+    console.error('Admin full backup error:', err);
+    res.status(500).json({ error: 'Unable to export database backup.' });
+  }
+});
+
 app.post('/api/admin/upload-image', requireAdmin, async (req, res) => {
   try {
     const rawData = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl : '';
@@ -2025,28 +2164,67 @@ app.post('/api/admin/upload-image', requireAdmin, async (req, res) => {
 });
 
 app.put('/api/admin/site-photos', requireAdmin, async (req, res) => {
-  const rawUrl = typeof req.body?.heroImage === 'string' ? req.body.heroImage : '';
-  const safeUrl = rawUrl.trim() === '' ? null : validateSafeImageUrl(rawUrl);
-  if (rawUrl.trim() !== '' && !safeUrl) {
-    res.status(400).json({ error: 'Please provide a valid http(s) URL or uploaded photo path.' });
+  const hasHero = req.body && Object.prototype.hasOwnProperty.call(req.body, 'heroImage');
+  const hasLogo = req.body && Object.prototype.hasOwnProperty.call(req.body, 'logoImage');
+  if (!hasHero && !hasLogo) {
+    res.status(400).json({ error: 'Provide heroImage or logoImage to update.' });
     return;
+  }
+
+  let nextBannerUrl: string | null | undefined;
+  if (hasHero) {
+    const rawHero = typeof req.body?.heroImage === 'string' ? req.body.heroImage : '';
+    const safeHero = rawHero.trim() === '' ? null : validateSafeImageUrl(rawHero);
+    if (rawHero.trim() !== '' && !safeHero) {
+      res.status(400).json({ error: 'Please provide a valid http(s) URL or uploaded photo path.' });
+      return;
+    }
+    nextBannerUrl = safeHero;
+  }
+
+  let nextAvatarUrl: string | null | undefined;
+  if (hasLogo) {
+    const rawLogo = typeof req.body?.logoImage === 'string' ? req.body.logoImage : '';
+    const safeLogo = rawLogo.trim() === '' ? null : validateSafeImageUrl(rawLogo);
+    if (rawLogo.trim() !== '' && !safeLogo) {
+      res.status(400).json({ error: 'Please provide a valid http(s) URL or uploaded logo path.' });
+      return;
+    }
+    nextAvatarUrl = safeLogo;
   }
 
   try {
     const stats = await db.select().from(channelStats).limit(1);
     if (!stats[0]) {
-      res.status(404).json({ error: 'Channel settings record not found.' });
+      const handle = (process.env['YOUTUBE_CHANNEL_HANDLE'] || 'islamscript').replace(/^@/, '');
+      const inserted = await db
+        .insert(channelStats)
+        .values({
+          channelHandle: handle,
+          channelTitle: 'Islam Script',
+          subscriberCount: 0,
+          videoCount: 0,
+          viewCount: 0,
+          bannerUrl: nextBannerUrl ?? null,
+          avatarUrl: nextAvatarUrl ?? null,
+          syncSource: 'seed',
+        })
+        .returning();
+      res.json({ channelStats: inserted[0] });
       return;
     }
     const updated = await db
       .update(channelStats)
-      .set({ bannerUrl: safeUrl })
+      .set({
+        ...(nextBannerUrl !== undefined ? { bannerUrl: nextBannerUrl } : {}),
+        ...(nextAvatarUrl !== undefined ? { avatarUrl: nextAvatarUrl } : {}),
+      })
       .where(eq(channelStats.id, stats[0].id))
       .returning();
     res.json({ channelStats: updated[0] });
   } catch (err) {
     console.error('Admin site photos error:', err);
-    res.status(500).json({ error: 'Unable to update homepage photo.' });
+    res.status(500).json({ error: 'Unable to update site photo.' });
   }
 });
 
@@ -2240,6 +2418,199 @@ app.put('/api/admin/books/bulk-cover', requireAdmin, async (req, res) => {
   }
 });
 
+app.post('/api/admin/playlists', requireAdmin, async (req, res) => {
+  const schema = z.object({
+    titleEn: z.string().trim().min(2, 'Playlist or series title is required.').max(240),
+    titleAr: z.string().trim().max(240).optional().default(''),
+    category: z.string().trim().min(2, 'Category is required.').max(100),
+    kind: z.enum(['playlist', 'course', 'podcast']).optional().default('playlist'),
+    description: z.string().trim().max(5000).optional().default(''),
+    coverImage: z.string().trim().max(1000).optional().default(''),
+    youtubeLink: z.string().trim().max(500).optional().default(''),
+    videoLinks: z
+      .array(
+        z.object({
+          youtubeLink: z.string().trim().min(5).max(500),
+          title: z.string().trim().max(240).optional().default(''),
+          thumbnail: z.string().trim().max(1000).optional().default(''),
+        }),
+      )
+      .max(50)
+      .optional()
+      .default([]),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid playlist fields.' });
+    return;
+  }
+
+  let storedYoutubeId = `seed-pl-${crypto.randomUUID().slice(0, 12)}`;
+  let firstVideoThumb: string | null = null;
+  if (parsed.data.youtubeLink) {
+    const yt = parseYouTubeInput(parsed.data.youtubeLink);
+    if (!yt) {
+      res.status(400).json({
+        error: 'Please enter a valid YouTube video or playlist URL (youtube.com or youtu.be).',
+      });
+      return;
+    }
+    storedYoutubeId = yt.storedValue;
+    if (yt.kind === 'video') {
+      firstVideoThumb = `https://i.ytimg.com/vi/${yt.id}/maxresdefault.jpg`;
+    }
+  }
+
+  let safeCover =
+    firstVideoThumb || '/src/assets/images/cover_quran_illumination_1797118773707.jpg';
+  if (parsed.data.coverImage) {
+    const validated = validateSafeImageUrl(parsed.data.coverImage);
+    if (!validated) {
+      res.status(400).json({ error: 'Please provide a valid cover image URL or upload.' });
+      return;
+    }
+    safeCover = validated;
+  }
+
+  const baseSlug =
+    parsed.data.titleEn
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 80) || 'series';
+
+  try {
+    const existingSlug = await db
+      .select({ id: playlists.id })
+      .from(playlists)
+      .where(eq(playlists.slug, baseSlug))
+      .limit(1);
+    const slug = existingSlug[0]
+      ? `${baseSlug}-${crypto.randomUUID().slice(0, 6)}`
+      : baseSlug;
+
+    const insertedPlaylistRows = await db
+      .insert(playlists)
+      .values({
+        youtubePlaylistId: storedYoutubeId,
+        slug,
+        titleEn: parsed.data.titleEn,
+        titleAr: parsed.data.titleAr || null,
+        description: parsed.data.description || null,
+        coverImage: safeCover,
+        category: parsed.data.category,
+        videoCount: 0,
+        isPodcast: parsed.data.kind === 'podcast',
+        isCourse: parsed.data.kind === 'course',
+        lastUpdatedAt: new Date(),
+      })
+      .returning();
+
+    let createdPlaylist = insertedPlaylistRows[0]!;
+    const createdVideos: Array<typeof videos.$inferSelect> = [];
+    let skippedVideosCount = 0;
+
+    if (parsed.data.videoLinks.length > 0) {
+      const videoType =
+        parsed.data.kind === 'podcast'
+          ? 'podcast'
+          : parsed.data.kind === 'course'
+            ? 'course'
+            : 'video';
+      const seenIds = new Set<string>();
+      const candidateItems: Array<{
+        ytId: string;
+        title: string;
+        thumb: string;
+      }> = [];
+
+      for (let i = 0; i < parsed.data.videoLinks.length; i++) {
+        const entry = parsed.data.videoLinks[i]!;
+        const yt = parseYouTubeInput(entry.youtubeLink);
+        if (!yt || yt.kind !== 'video' || seenIds.has(yt.id)) {
+          skippedVideosCount++;
+          continue;
+        }
+        seenIds.add(yt.id);
+        let thumb = `https://i.ytimg.com/vi/${yt.id}/maxresdefault.jpg`;
+        if (entry.thumbnail) {
+          const validThumb = validateSafeImageUrl(entry.thumbnail);
+          if (validThumb) thumb = validThumb;
+        }
+        candidateItems.push({
+          ytId: yt.id,
+          title: entry.title || `${createdPlaylist.titleEn} — Part ${candidateItems.length + 1}`,
+          thumb,
+        });
+      }
+
+      if (candidateItems.length > 0) {
+        const existingRows = await db
+          .select({ youtubeVideoId: videos.youtubeVideoId })
+          .from(videos)
+          .where(
+            inArray(
+              videos.youtubeVideoId,
+              candidateItems.map((c) => c.ytId),
+            ),
+          );
+        const existingSet = new Set(existingRows.map((r) => r.youtubeVideoId));
+
+        for (let i = 0; i < candidateItems.length; i++) {
+          const item = candidateItems[i]!;
+          if (existingSet.has(item.ytId)) {
+            skippedVideosCount++;
+            continue;
+          }
+          const vidRows = await db
+            .insert(videos)
+            .values({
+              youtubeVideoId: item.ytId,
+              playlistId: createdPlaylist.id,
+              title: item.title,
+              thumbnail: item.thumb,
+              type: videoType,
+              category: createdPlaylist.category,
+              episodeNumber: createdVideos.length + 1,
+            })
+            .returning();
+          if (vidRows[0]) createdVideos.push(vidRows[0]);
+        }
+
+        if (createdVideos.length > 0) {
+          const updatedPl = await db
+            .update(playlists)
+            .set({
+              videoCount: createdVideos.length,
+              lastUpdatedAt: new Date(),
+            })
+            .where(eq(playlists.id, createdPlaylist.id))
+            .returning();
+          if (updatedPl[0]) createdPlaylist = updatedPl[0];
+        }
+      }
+    }
+
+    res.status(201).json({
+      playlist: createdPlaylist,
+      videos: createdVideos,
+      addedVideosCount: createdVideos.length,
+      skippedVideosCount,
+    });
+  } catch (err) {
+    const pgCode =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code)
+        : '';
+    if (pgCode === '23505') {
+      res.status(400).json({ error: 'That YouTube link is already assigned to another playlist or series.' });
+      return;
+    }
+    console.error('Admin create playlist error:', err);
+    res.status(500).json({ error: 'Unable to create playlist or series.' });
+  }
+});
+
 app.put('/api/admin/playlists/:id', requireAdmin, async (req, res) => {
   const id = Number(req.params['id']);
   if (!Number.isFinite(id)) {
@@ -2248,30 +2619,367 @@ app.put('/api/admin/playlists/:id', requireAdmin, async (req, res) => {
   }
 
   const schema = z.object({
-    coverImage: z.string().trim().min(1).max(1000),
+    coverImage: z.string().trim().min(1).max(1000).optional(),
+    youtubeLink: z.string().trim().max(500).optional(),
+    titleEn: z.string().trim().min(2).max(240).optional(),
+    titleAr: z.string().trim().max(240).optional(),
+    category: z.string().trim().min(2).max(100).optional(),
+    description: z.string().trim().max(5000).optional(),
+    isPodcast: z.boolean().optional(),
+    isCourse: z.boolean().optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'Cover image URL is required.' });
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid playlist update fields.' });
     return;
   }
 
-  const safeCover = validateSafeImageUrl(parsed.data.coverImage);
-  if (!safeCover) {
-    res.status(400).json({ error: 'Please provide a valid cover image URL or upload.' });
+  if (
+    parsed.data.coverImage === undefined &&
+    parsed.data.youtubeLink === undefined &&
+    parsed.data.titleEn === undefined &&
+    parsed.data.titleAr === undefined &&
+    parsed.data.category === undefined &&
+    parsed.data.description === undefined &&
+    parsed.data.isPodcast === undefined &&
+    parsed.data.isCourse === undefined
+  ) {
+    res.status(400).json({ error: 'Provide at least one playlist field to update.' });
     return;
+  }
+
+  let safeCover: string | undefined;
+  if (parsed.data.coverImage !== undefined) {
+    const validated = validateSafeImageUrl(parsed.data.coverImage);
+    if (!validated) {
+      res.status(400).json({ error: 'Please provide a valid cover image URL or upload.' });
+      return;
+    }
+    safeCover = validated;
+  }
+
+  let nextYoutubePlaylistId: string | undefined;
+  if (parsed.data.youtubeLink !== undefined) {
+    if (parsed.data.youtubeLink === '') {
+      nextYoutubePlaylistId = `seed-pl-${id}-${Date.now()}`;
+    } else {
+      const yt = parseYouTubeInput(parsed.data.youtubeLink);
+      if (!yt) {
+        res.status(400).json({
+          error: 'Please enter a valid YouTube video or playlist URL (youtube.com or youtu.be).',
+        });
+        return;
+      }
+      nextYoutubePlaylistId = yt.storedValue;
+    }
   }
 
   try {
     const updated = await db
       .update(playlists)
-      .set({ coverImage: safeCover, lastUpdatedAt: new Date() })
+      .set({
+        ...(safeCover !== undefined ? { coverImage: safeCover } : {}),
+        ...(nextYoutubePlaylistId !== undefined ? { youtubePlaylistId: nextYoutubePlaylistId } : {}),
+        ...(parsed.data.titleEn !== undefined ? { titleEn: parsed.data.titleEn } : {}),
+        ...(parsed.data.titleAr !== undefined ? { titleAr: parsed.data.titleAr || null } : {}),
+        ...(parsed.data.category !== undefined ? { category: parsed.data.category } : {}),
+        ...(parsed.data.description !== undefined ? { description: parsed.data.description || null } : {}),
+        ...(parsed.data.isPodcast !== undefined ? { isPodcast: parsed.data.isPodcast } : {}),
+        ...(parsed.data.isCourse !== undefined ? { isCourse: parsed.data.isCourse } : {}),
+        lastUpdatedAt: new Date(),
+      })
       .where(eq(playlists.id, id))
       .returning();
+
+    if (!updated[0]) {
+      res.status(404).json({ error: 'Playlist or series not found.' });
+      return;
+    }
     res.json({ playlist: updated[0] });
   } catch (err) {
-    console.error('Admin update playlist photo error:', err);
-    res.status(500).json({ error: 'Unable to update playlist photo.' });
+    const pgCode =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code)
+        : '';
+    if (pgCode === '23505') {
+      res.status(400).json({ error: 'That YouTube link is already assigned to another series.' });
+      return;
+    }
+    console.error('Admin update playlist error:', err);
+    res.status(500).json({ error: 'Unable to update playlist or series.' });
+  }
+});
+
+app.delete('/api/admin/playlists/:id', requireAdmin, async (req, res) => {
+  const id = Number(req.params['id']);
+  if (!Number.isFinite(id)) {
+    res.status(400).json({ error: 'Invalid playlist ID.' });
+    return;
+  }
+  const deleted = await db.delete(playlists).where(eq(playlists.id, id)).returning({ id: playlists.id });
+  if (!deleted[0]) {
+    res.status(404).json({ error: 'Playlist or series not found.' });
+    return;
+  }
+  res.json({ ok: true });
+});
+
+app.post('/api/admin/videos', requireAdmin, async (req, res) => {
+  const schema = z.object({
+    title: z.string().trim().min(2, 'Video title is required.').max(240),
+    titleAr: z.string().trim().max(240).optional().default(''),
+    youtubeLink: z.string().trim().min(5, 'YouTube link or video ID is required.').max(500),
+    type: z.enum(['video', 'short', 'podcast', 'course']).optional().default('video'),
+    category: z.string().trim().min(2).max(100).optional().default('History'),
+    thumbnail: z.string().trim().max(1000).optional().default(''),
+    description: z.string().trim().max(5000).optional().default(''),
+    playlistId: z.number().int().positive().nullable().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid video fields.' });
+    return;
+  }
+
+  const yt = parseYouTubeInput(parsed.data.youtubeLink);
+  if (!yt || yt.kind !== 'video') {
+    res.status(400).json({
+      error: 'Please enter a valid YouTube video or Shorts link (youtube.com or youtu.be).',
+    });
+    return;
+  }
+
+  let safeThumb = `https://i.ytimg.com/vi/${yt.id}/maxresdefault.jpg`;
+  if (parsed.data.thumbnail.trim()) {
+    const validated = validateSafeImageUrl(parsed.data.thumbnail);
+    if (!validated) {
+      res.status(400).json({ error: 'Please provide a valid thumbnail image URL or upload.' });
+      return;
+    }
+    safeThumb = validated;
+  }
+
+  try {
+    let episodeNumber: number | null = null;
+    if (parsed.data.playlistId) {
+      const parentRows = await db
+        .select({ id: playlists.id })
+        .from(playlists)
+        .where(eq(playlists.id, parsed.data.playlistId))
+        .limit(1);
+      if (!parentRows[0]) {
+        res.status(400).json({ error: 'Selected playlist or series was not found.' });
+        return;
+      }
+      const existingEpisodes = await db
+        .select({ id: videos.id })
+        .from(videos)
+        .where(eq(videos.playlistId, parsed.data.playlistId));
+      episodeNumber = existingEpisodes.length + 1;
+    }
+
+    const created = await db
+      .insert(videos)
+      .values({
+        youtubeVideoId: yt.id,
+        playlistId: parsed.data.playlistId ?? null,
+        title: parsed.data.title,
+        titleAr: parsed.data.titleAr || null,
+        description: parsed.data.description || null,
+        thumbnail: safeThumb,
+        type: parsed.data.type,
+        category: parsed.data.category,
+        episodeNumber,
+      })
+      .returning();
+
+    if (parsed.data.playlistId) {
+      const totalEpisodes = await db
+        .select({ id: videos.id })
+        .from(videos)
+        .where(eq(videos.playlistId, parsed.data.playlistId));
+      await db
+        .update(playlists)
+        .set({ videoCount: totalEpisodes.length, lastUpdatedAt: new Date() })
+        .where(eq(playlists.id, parsed.data.playlistId));
+    }
+
+    res.status(201).json({ video: created[0] });
+  } catch (err) {
+    const pgCode = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : '';
+    if (pgCode === '23505') {
+      res.status(400).json({ error: 'That YouTube video link is already added to the library.' });
+      return;
+    }
+    console.error('Admin create video error:', err);
+    res.status(500).json({ error: 'Unable to add video right now.' });
+  }
+});
+
+app.post('/api/admin/videos/bulk', requireAdmin, async (req, res) => {
+  const itemSchema = z.object({
+    youtubeLink: z.string().trim().min(5).max(500),
+    title: z.string().trim().max(240).optional().default(''),
+    type: z.enum(['video', 'short', 'podcast', 'course']).optional().default('video'),
+    category: z.string().trim().min(2).max(100).optional().default('Battles & History'),
+    thumbnail: z.string().trim().max(1000).optional().default(''),
+    playlistId: z.number().int().positive().nullable().optional(),
+  });
+  const schema = z.object({
+    items: z.array(itemSchema).min(1, 'Provide at least one YouTube video link.').max(50),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid bulk video payload.' });
+    return;
+  }
+
+  try {
+    const playlistIds = Array.from(
+      new Set(
+        parsed.data.items
+          .map((i) => i.playlistId)
+          .filter((id): id is number => typeof id === 'number'),
+      ),
+    );
+    const validPlaylistSet = new Set<number>();
+    if (playlistIds.length > 0) {
+      const found = await db
+        .select({ id: playlists.id })
+        .from(playlists)
+        .where(inArray(playlists.id, playlistIds));
+      for (const row of found) validPlaylistSet.add(row.id);
+    }
+
+    const errors: string[] = [];
+    const seenBatchIds = new Set<string>();
+    const prepared: Array<{
+      youtubeVideoId: string;
+      title: string;
+      thumbnail: string;
+      type: 'video' | 'short' | 'podcast' | 'course';
+      category: string;
+      playlistId: number | null;
+    }> = [];
+    let skippedCount = 0;
+
+    for (let idx = 0; idx < parsed.data.items.length; idx++) {
+      const entry = parsed.data.items[idx]!;
+      const yt = parseYouTubeInput(entry.youtubeLink);
+      if (!yt || yt.kind !== 'video') {
+        skippedCount++;
+        errors.push(`Line ${idx + 1}: Not a valid YouTube video or Shorts URL.`);
+        continue;
+      }
+      if (seenBatchIds.has(yt.id)) {
+        skippedCount++;
+        continue;
+      }
+      seenBatchIds.add(yt.id);
+
+      let thumb = `https://i.ytimg.com/vi/${yt.id}/maxresdefault.jpg`;
+      if (entry.thumbnail) {
+        const validThumb = validateSafeImageUrl(entry.thumbnail);
+        if (!validThumb) {
+          skippedCount++;
+          errors.push(`Line ${idx + 1}: Invalid thumbnail URL.`);
+          continue;
+        }
+        thumb = validThumb;
+      }
+
+      const safePlaylistId =
+        entry.playlistId && validPlaylistSet.has(entry.playlistId) ? entry.playlistId : null;
+
+      prepared.push({
+        youtubeVideoId: yt.id,
+        title: entry.title || `Islam Script Video (${yt.id})`,
+        thumbnail: thumb,
+        type: entry.type,
+        category: entry.category,
+        playlistId: safePlaylistId,
+      });
+    }
+
+    const insertedVideos: Array<typeof videos.$inferSelect> = [];
+    if (prepared.length > 0) {
+      const existingRows = await db
+        .select({ youtubeVideoId: videos.youtubeVideoId })
+        .from(videos)
+        .where(
+          inArray(
+            videos.youtubeVideoId,
+            prepared.map((p) => p.youtubeVideoId),
+          ),
+        );
+      const existingSet = new Set(existingRows.map((r) => r.youtubeVideoId));
+
+      const episodeCountByPlaylist = new Map<number, number>();
+      for (const pid of validPlaylistSet) {
+        const countRows = await db
+          .select({ id: videos.id })
+          .from(videos)
+          .where(eq(videos.playlistId, pid));
+        episodeCountByPlaylist.set(pid, countRows.length);
+      }
+
+      const touchedPlaylists = new Set<number>();
+      for (const item of prepared) {
+        if (existingSet.has(item.youtubeVideoId)) {
+          skippedCount++;
+          continue;
+        }
+        let nextEp: number | null = null;
+        if (item.playlistId) {
+          nextEp = (episodeCountByPlaylist.get(item.playlistId) ?? 0) + 1;
+          episodeCountByPlaylist.set(item.playlistId, nextEp);
+          touchedPlaylists.add(item.playlistId);
+        }
+        const rows = await db
+          .insert(videos)
+          .values({
+            youtubeVideoId: item.youtubeVideoId,
+            playlistId: item.playlistId,
+            title: item.title,
+            thumbnail: item.thumbnail,
+            type: item.type,
+            category: item.category,
+            episodeNumber: nextEp,
+          })
+          .returning();
+        if (rows[0]) insertedVideos.push(rows[0]);
+      }
+
+      for (const pid of touchedPlaylists) {
+        await db
+          .update(playlists)
+          .set({
+            videoCount: episodeCountByPlaylist.get(pid) ?? 0,
+            lastUpdatedAt: new Date(),
+          })
+          .where(eq(playlists.id, pid));
+      }
+    }
+
+    if (insertedVideos.length === 0 && errors.length > 0 && skippedCount === parsed.data.items.length) {
+      res.status(400).json({
+        error: errors[0] || 'No valid new YouTube video links found.',
+        addedCount: 0,
+        skippedCount,
+        errors,
+      });
+      return;
+    }
+
+    res.status(insertedVideos.length > 0 ? 201 : 200).json({
+      videos: insertedVideos,
+      addedCount: insertedVideos.length,
+      skippedCount,
+      errors,
+    });
+  } catch (err) {
+    console.error('Admin bulk add videos error:', err);
+    res.status(500).json({ error: 'Unable to add video links right now.' });
   }
 });
 
@@ -2283,31 +2991,101 @@ app.put('/api/admin/videos/:id', requireAdmin, async (req, res) => {
   }
 
   const schema = z.object({
-    thumbnail: z.string().trim().min(1).max(1000),
+    thumbnail: z.string().trim().min(1).max(1000).optional(),
+    youtubeLink: z.string().trim().max(500).optional(),
+    title: z.string().trim().min(2).max(240).optional(),
+    titleAr: z.string().trim().max(240).optional(),
+    category: z.string().trim().min(2).max(100).optional(),
+    type: z.enum(['video', 'short', 'podcast', 'course']).optional(),
+    description: z.string().trim().max(5000).optional(),
+    playlistId: z.number().int().positive().nullable().optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'Thumbnail image URL is required.' });
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid video update fields.' });
     return;
   }
 
-  const safeThumb = validateSafeImageUrl(parsed.data.thumbnail);
-  if (!safeThumb) {
-    res.status(400).json({ error: 'Please provide a valid thumbnail URL or upload.' });
+  if (
+    parsed.data.thumbnail === undefined &&
+    parsed.data.youtubeLink === undefined &&
+    parsed.data.title === undefined &&
+    parsed.data.titleAr === undefined &&
+    parsed.data.category === undefined &&
+    parsed.data.type === undefined &&
+    parsed.data.description === undefined &&
+    parsed.data.playlistId === undefined
+  ) {
+    res.status(400).json({ error: 'No video update fields were provided.' });
     return;
+  }
+
+  let safeThumb: string | undefined;
+  if (parsed.data.thumbnail !== undefined) {
+    const validated = validateSafeImageUrl(parsed.data.thumbnail);
+    if (!validated) {
+      res.status(400).json({ error: 'Please provide a valid thumbnail URL or upload.' });
+      return;
+    }
+    safeThumb = validated;
+  }
+
+  let nextYoutubeVideoId: string | undefined;
+  if (parsed.data.youtubeLink !== undefined) {
+    if (parsed.data.youtubeLink === '') {
+      nextYoutubeVideoId = `seed-vid-${id}-${Date.now()}`;
+    } else {
+      const yt = parseYouTubeInput(parsed.data.youtubeLink);
+      if (!yt || yt.kind !== 'video') {
+        res.status(400).json({
+          error: 'Please enter a valid YouTube video or Shorts URL (youtube.com or youtu.be).',
+        });
+        return;
+      }
+      nextYoutubeVideoId = yt.id;
+    }
   }
 
   try {
     const updated = await db
       .update(videos)
-      .set({ thumbnail: safeThumb })
+      .set({
+        ...(safeThumb !== undefined ? { thumbnail: safeThumb } : {}),
+        ...(nextYoutubeVideoId !== undefined ? { youtubeVideoId: nextYoutubeVideoId } : {}),
+        ...(parsed.data.title !== undefined ? { title: parsed.data.title } : {}),
+        ...(parsed.data.titleAr !== undefined ? { titleAr: parsed.data.titleAr || null } : {}),
+        ...(parsed.data.category !== undefined ? { category: parsed.data.category } : {}),
+        ...(parsed.data.type !== undefined ? { type: parsed.data.type } : {}),
+        ...(parsed.data.description !== undefined ? { description: parsed.data.description || null } : {}),
+        ...(parsed.data.playlistId !== undefined ? { playlistId: parsed.data.playlistId } : {}),
+      })
       .where(eq(videos.id, id))
       .returning();
+
+    if (!updated[0]) {
+      res.status(404).json({ error: 'Video not found.' });
+      return;
+    }
     res.json({ video: updated[0] });
   } catch (err) {
-    console.error('Admin update video thumbnail error:', err);
-    res.status(500).json({ error: 'Unable to update video thumbnail.' });
+    const pgCode = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : '';
+    if (pgCode === '23505') {
+      res.status(400).json({ error: 'That YouTube video link is already linked to another video.' });
+      return;
+    }
+    console.error('Admin update video error:', err);
+    res.status(500).json({ error: 'Unable to update video.' });
   }
+});
+
+app.delete('/api/admin/videos/:id', requireAdmin, async (req, res) => {
+  const id = Number(req.params['id']);
+  if (!Number.isFinite(id)) {
+    res.status(400).json({ error: 'Invalid video ID.' });
+    return;
+  }
+  await db.delete(videos).where(eq(videos.id, id));
+  res.json({ ok: true });
 });
 
 app.delete('/api/admin/works/:id', requireAdmin, async (req, res) => {
@@ -2510,6 +3288,27 @@ app.patch('/api/admin/messages/:id', requireAdmin, async (req, res) => {
     .where(eq(contactMessages.id, id))
     .returning();
   res.json({ message: updated[0] });
+});
+
+app.use('/api', (err: unknown, _req: Request, res: Response, next: express.NextFunction) => {
+  if (err && typeof err === 'object') {
+    const status =
+      'status' in err && typeof (err as { status?: unknown }).status === 'number'
+        ? (err as { status: number }).status
+        : 'statusCode' in err && typeof (err as { statusCode?: unknown }).statusCode === 'number'
+          ? (err as { statusCode: number }).statusCode
+          : 500;
+    const type = 'type' in err ? String((err as { type?: unknown }).type) : '';
+    if (type === 'entity.too.large' || status === 413) {
+      res.status(413).json({ error: 'Uploaded image is too large. Please choose a smaller image.' });
+      return;
+    }
+    if (status >= 400 && status < 500) {
+      res.status(status).json({ error: 'Invalid request payload.' });
+      return;
+    }
+  }
+  next(err);
 });
 
 // ────────────────────────────────────────────────────────────

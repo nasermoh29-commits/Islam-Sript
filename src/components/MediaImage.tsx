@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { BookOpen } from 'lucide-react';
+import { resolveAssetUrl } from '../lib/format.ts';
 
 export function MediaImage({
   src,
@@ -12,11 +13,11 @@ export function MediaImage({
   className?: string;
   fallbackTitle?: string;
 }) {
-  const [activeSrc, setActiveSrc] = useState(src || '');
+  const [activeSrc, setActiveSrc] = useState(resolveAssetUrl(src));
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    setActiveSrc(src || '');
+    setActiveSrc(resolveAssetUrl(src));
     setFailed(false);
   }, [src]);
 

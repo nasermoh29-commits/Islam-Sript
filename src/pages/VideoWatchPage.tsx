@@ -1,11 +1,21 @@
 import { useEffect, useState } from 'react';
-import { Bookmark, CheckCircle2, ExternalLink } from 'lucide-react';
+import { Bookmark, CheckCircle2, ExternalLink, Image as ImageIcon, Video as VideoIcon } from 'lucide-react';
 import { Link, useRouter } from '../lib/router.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { apiFetch } from '../lib/firebase.ts';
+import { buildVideoDetailFallback, fetchApiOrFallback } from '../lib/catalogFallback.ts';
 import { formatCount, formatDuration, formatRelativeDays, isRealYouTubeId } from '../lib/format.ts';
 import { VideoCard } from '../components/Cards.tsx';
 import { MediaImage } from '../components/MediaImage.tsx';
+import {
+  CoverEditorModal,
+  DEFAULT_BOOK_COVER,
+  type CoverModalTarget,
+} from '../components/CoverEditorModal.tsx';
+import {
+  YouTubeLinkEditorModal,
+  type YouTubeModalTarget,
+} from '../components/YouTubeLinkEditorModal.tsx';
 import type { VideoItem } from '../types/index.ts';
 
 interface VideoDetailResponse {
@@ -20,14 +30,32 @@ export function VideoWatchPage({ id }: { id: string }) {
   const { navigate } = useRouter();
   const [data, setData] = useState<VideoDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [coverTarget, setCoverTarget] = useState<CoverModalTarget | null>(null);
+  const [ytTarget, setYtTarget] = useState<YouTubeModalTarget | null>(null);
+  const [editingYt, setEditingYt] = useState(false);
+  const [ytInput, setYtInput] = useState('');
+  const [ytBusy, setYtBusy] = useState(false);
+  const [adminNotice, setAdminNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
-    apiFetch(`/api/videos/${encodeURIComponent(id)}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json: VideoDetailResponse | null) => {
-        if (active) setData(json);
+    fetchApiOrFallback<VideoDetailResponse | null>(
+      `/api/videos/${encodeURIComponent(id)}`,
+      (catalog) => buildVideoDetailFallback(catalog, id),
+      { useAuth: true },
+    )
+      .then((json) => {
+        if (active) {
+          setData(json);
+          if (json?.video) {
+            setYtInput(
+              isRealYouTubeId(json.video.youtubeVideoId)
+                ? `https://www.youtube.com/watch?v=${json.video.youtubeVideoId}`
+                : '',
+            );
+          }
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -58,6 +86,7 @@ export function VideoWatchPage({ id }: { id: string }) {
 
   const { video, related, isSaved, isWatched } = data;
   const realYt = isRealYouTubeId(video.youtubeVideoId);
+  const isAdmin = user?.role === 'admin';
 
   const toggleSave = async () => {
     if (!user) {
@@ -86,6 +115,42 @@ export function VideoWatchPage({ id }: { id: string }) {
     if (res.ok) {
       const json = (await res.json()) as { watched: boolean };
       setData((prev) => (prev ? { ...prev, isWatched: json.watched } : prev));
+    }
+  };
+
+  const handleSaveYoutubeLink = async (clear = false) => {
+    setAdminNotice(null);
+    setYtBusy(true);
+    try {
+      const res = await apiFetch(`/api/admin/videos/${video.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ youtubeLink: clear ? '' : ytInput.trim() }),
+      });
+      const contentType = res.headers.get('content-type') || '';
+      const json = contentType.includes('application/json')
+        ? ((await res.json()) as { video?: VideoItem; error?: string })
+        : null;
+      if (!res.ok || !json?.video) {
+        setAdminNotice({ type: 'err', text: json?.error || 'Could not update YouTube link.' });
+        return;
+      }
+      setData((prev) => (prev ? { ...prev, video: json.video! } : prev));
+      setYtInput(
+        isRealYouTubeId(json.video.youtubeVideoId)
+          ? `https://www.youtube.com/watch?v=${json.video.youtubeVideoId}`
+          : '',
+      );
+      setEditingYt(false);
+      setAdminNotice({
+        type: 'ok',
+        text: clear
+          ? 'Removed YouTube video link.'
+          : 'YouTube video linked — now plays directly inside Islam Script.',
+      });
+    } catch {
+      setAdminNotice({ type: 'err', text: 'Network error while updating YouTube link.' });
+    } finally {
+      setYtBusy(false);
     }
   };
 
@@ -142,6 +207,81 @@ export function VideoWatchPage({ id }: { id: string }) {
               </div>
             )}
           </div>
+
+          {isAdmin && (
+            <div className="p-4 rounded-xl bg-white border border-[#E6E1D6] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wider text-[#14532D]">
+                  Admin Controls
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCoverTarget({
+                        mode: 'video',
+                        id: video.id,
+                        title: video.title,
+                        currentUrl: video.thumbnail || DEFAULT_BOOK_COVER,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#FAF9F6] border border-[#E6E1D6] text-xs font-medium text-[#14532D] hover:border-[#14532D]"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5" />
+                    <span>Change Thumbnail</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingYt((v) => !v)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#14532D] text-white text-xs font-medium hover:bg-[#166534]"
+                  >
+                    <VideoIcon className="w-3.5 h-3.5" />
+                    <span>{realYt ? 'Edit YouTube Link' : 'Add YouTube Link'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {editingYt && (
+                <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-[#E6E1D6]">
+                  <input
+                    type="text"
+                    value={ytInput}
+                    onChange={(e) => setYtInput(e.target.value)}
+                    placeholder="https://www.youtube.com/watch?v=... or https://youtu.be/..."
+                    className="flex-1 px-3 py-2 rounded-md bg-[#FAF9F6] border border-[#E6E1D6] text-sm text-[#1C1917]"
+                  />
+                  <button
+                    type="button"
+                    disabled={ytBusy}
+                    onClick={() => handleSaveYoutubeLink(false)}
+                    className="px-4 py-2 rounded-md bg-[#14532D] text-white text-xs font-medium hover:bg-[#166534]"
+                  >
+                    Save Link
+                  </button>
+                  {realYt && (
+                    <button
+                      type="button"
+                      disabled={ytBusy}
+                      onClick={() => handleSaveYoutubeLink(true)}
+                      className="px-3 py-2 rounded-md bg-white border border-[#E6E1D6] text-xs text-[#991B1B]"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {adminNotice && (
+                <p
+                  className={`text-xs font-medium ${
+                    adminNotice.type === 'ok' ? 'text-[#065F46]' : 'text-[#991B1B]'
+                  }`}
+                >
+                  {adminNotice.text}
+                </p>
+              )}
+            </div>
+          )}
 
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2 text-xs text-[#78716C]">
@@ -229,12 +369,82 @@ export function VideoWatchPage({ id }: { id: string }) {
           ) : (
             <div className="space-y-4">
               {related.map((r) => (
-                <VideoCard key={r.id} video={r} />
+                <VideoCard
+                  key={r.id}
+                  video={r}
+                  onEditCover={
+                    isAdmin
+                      ? (target) =>
+                          setCoverTarget({
+                            mode: 'video',
+                            id: target.id,
+                            title: target.title,
+                            currentUrl: target.thumbnail || DEFAULT_BOOK_COVER,
+                          })
+                      : undefined
+                  }
+                  onEditYouTube={
+                    isAdmin
+                      ? (target) =>
+                          setYtTarget({
+                            mode: 'video',
+                            id: target.id,
+                            title: target.title,
+                            currentValue: target.youtubeVideoId,
+                          })
+                      : undefined
+                  }
+                />
               ))}
             </div>
           )}
         </aside>
       </div>
+
+      <CoverEditorModal
+        target={coverTarget}
+        onClose={() => setCoverTarget(null)}
+        onSaved={(newUrl, message) => {
+          setAdminNotice({ type: 'ok', text: message });
+          const targetId = coverTarget?.id;
+          setData((prev) => {
+            if (!prev) return prev;
+            return {
+              ...prev,
+              video:
+                targetId && prev.video.id === targetId
+                  ? { ...prev.video, thumbnail: newUrl }
+                  : prev.video,
+              related: targetId
+                ? prev.related.map((r) => (r.id === targetId ? { ...r, thumbnail: newUrl } : r))
+                : prev.related,
+            };
+          });
+        }}
+      />
+
+      <YouTubeLinkEditorModal
+        target={ytTarget}
+        onClose={() => setYtTarget(null)}
+        onSaved={(newStoredValue, message) => {
+          setAdminNotice({ type: 'ok', text: message });
+          const targetId = ytTarget?.id;
+          if (!targetId) return;
+          setData((prev) => {
+            if (!prev) return prev;
+            return {
+              ...prev,
+              video:
+                prev.video.id === targetId
+                  ? { ...prev.video, youtubeVideoId: newStoredValue || '' }
+                  : prev.video,
+              related: prev.related.map((r) =>
+                r.id === targetId ? { ...r, youtubeVideoId: newStoredValue || '' } : r,
+              ),
+            };
+          });
+        }}
+      />
     </div>
   );
 }

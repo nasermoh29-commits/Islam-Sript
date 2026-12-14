@@ -1,12 +1,18 @@
 import { useEffect, useState } from 'react';
-import { Image as ImageIcon } from 'lucide-react';
+import { Image as ImageIcon, Plus } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { PlaylistCard } from '../components/Cards.tsx';
+import { CreatePlaylistModal } from '../components/AdminCreateModals.tsx';
+import { fetchApiOrFallback } from '../lib/catalogFallback.ts';
 import {
   CoverEditorModal,
   DEFAULT_BOOK_COVER,
   type CoverModalTarget,
 } from '../components/CoverEditorModal.tsx';
+import {
+  YouTubeLinkEditorModal,
+  type YouTubeModalTarget,
+} from '../components/YouTubeLinkEditorModal.tsx';
 import type { PlaylistItem } from '../types/index.ts';
 
 const PODCAST_CATEGORIES = [
@@ -27,12 +33,15 @@ export function PodcastsPage() {
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [loading, setLoading] = useState(true);
   const [coverTarget, setCoverTarget] = useState<CoverModalTarget | null>(null);
+  const [ytTarget, setYtTarget] = useState<YouTubeModalTarget | null>(null);
+  const [createPlOpen, setCreatePlOpen] = useState(false);
   const [coverNotice, setCoverNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch('/api/podcasts')
-      .then((res) => res.json())
-      .then((data: { series: PlaylistItem[] }) => setSeries(data.series || []))
+    fetchApiOrFallback<{ series: PlaylistItem[] }>('/api/podcasts', (catalog) => ({
+      series: catalog.playlists.filter((p) => p.isPodcast),
+    }))
+      .then((data) => setSeries(data.series || []))
       .finally(() => setLoading(false));
   }, []);
 
@@ -58,20 +67,30 @@ export function PodcastsPage() {
           </p>
         </div>
         {isAdmin && (
-          <button
-            type="button"
-            onClick={() =>
-              setCoverTarget({
-                mode: 'bulk_works',
-                title: 'All Books & Series',
-                currentUrl: series[0]?.coverImage || DEFAULT_BOOK_COVER,
-              })
-            }
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-white border border-[#14532D]/30 text-xs font-medium text-[#14532D] hover:border-[#14532D] transition-colors"
-          >
-            <ImageIcon className="w-3.5 h-3.5" />
-            <span>Apply Cover to All Books &amp; Series</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setCreatePlOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-[#14532D] text-white text-xs font-medium hover:bg-[#166534] transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>New Podcast Series</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setCoverTarget({
+                  mode: 'bulk_works',
+                  title: 'All Books & Series',
+                  currentUrl: series[0]?.coverImage || DEFAULT_BOOK_COVER,
+                })
+              }
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-white border border-[#14532D]/30 text-xs font-medium text-[#14532D] hover:border-[#14532D] transition-colors"
+            >
+              <ImageIcon className="w-3.5 h-3.5" />
+              <span>Apply Cover to All Books &amp; Series</span>
+            </button>
+          </div>
         )}
       </div>
 
@@ -126,6 +145,17 @@ export function PodcastsPage() {
                               })
                           : undefined
                       }
+                      onEditYouTube={
+                        isAdmin
+                          ? (target) =>
+                              setYtTarget({
+                                mode: 'playlist',
+                                id: target.id,
+                                title: target.titleEn,
+                                currentValue: target.youtubePlaylistId,
+                              })
+                          : undefined
+                      }
                     />
                   ))}
                 </div>
@@ -148,6 +178,34 @@ export function PodcastsPage() {
             );
           }
           setCoverNotice(message);
+        }}
+      />
+
+      <YouTubeLinkEditorModal
+        target={ytTarget}
+        onClose={() => setYtTarget(null)}
+        onSaved={(newStoredValue, message) => {
+          if (ytTarget?.id) {
+            const targetId = ytTarget.id;
+            setSeries((prev) =>
+              prev.map((item) =>
+                item.id === targetId ? { ...item, youtubePlaylistId: newStoredValue || '' } : item,
+              ),
+            );
+          }
+          setCoverNotice(message);
+        }}
+      />
+
+      <CreatePlaylistModal
+        open={createPlOpen}
+        defaultKind="podcast"
+        onClose={() => setCreatePlOpen(false)}
+        onCreated={(playlist, message) => {
+          setCoverNotice(message);
+          if (playlist.isPodcast) {
+            setSeries((prev) => [playlist, ...prev]);
+          }
         }}
       />
     </div>

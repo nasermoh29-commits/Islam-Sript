@@ -1,7 +1,19 @@
 import { useEffect, useState } from 'react';
+import { Plus } from 'lucide-react';
 import { Link } from '../lib/router.tsx';
+import { useAuth } from '../context/AuthContext.tsx';
 import { VideoCard } from '../components/Cards.tsx';
-import { apiFetch } from '../lib/firebase.ts';
+import { AddVideosModal } from '../components/AdminCreateModals.tsx';
+import {
+  CoverEditorModal,
+  DEFAULT_BOOK_COVER,
+  type CoverModalTarget,
+} from '../components/CoverEditorModal.tsx';
+import {
+  YouTubeLinkEditorModal,
+  type YouTubeModalTarget,
+} from '../components/YouTubeLinkEditorModal.tsx';
+import { buildVideosFallback, fetchApiOrFallback } from '../lib/catalogFallback.ts';
 import type { VideoItem } from '../types/index.ts';
 
 const SORTS = [
@@ -22,11 +34,16 @@ const CATEGORIES = [
 ];
 
 export function VideosPage() {
+  const { user } = useAuth();
   const [sort, setSort] = useState<'latest' | 'popular' | 'oldest'>('latest');
   const [category, setCategory] = useState('All');
   const [videos, setVideos] = useState<VideoItem[]>([]);
   const [watchedIds, setWatchedIds] = useState<number[]>([]);
   const [loading, setLoading] = useState(true);
+  const [coverTarget, setCoverTarget] = useState<CoverModalTarget | null>(null);
+  const [ytTarget, setYtTarget] = useState<YouTubeModalTarget | null>(null);
+  const [addModalOpen, setAddModalOpen] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -34,9 +51,12 @@ export function VideosPage() {
     const params = new URLSearchParams({ sort, type: 'video' });
     if (category !== 'All') params.set('category', category);
 
-    apiFetch(`/api/videos?${params.toString()}`)
-      .then((res) => res.json())
-      .then((data: { videos: VideoItem[]; watchedVideoIds: number[] }) => {
+    fetchApiOrFallback<{ videos: VideoItem[]; watchedVideoIds: number[] }>(
+      `/api/videos?${params.toString()}`,
+      (catalog) => buildVideosFallback(catalog, { type: 'video', sort, category }),
+      { useAuth: true },
+    )
+      .then((data) => {
         if (active) {
           setVideos(data.videos || []);
           setWatchedIds(data.watchedVideoIds || []);
@@ -49,6 +69,8 @@ export function VideosPage() {
       active = false;
     };
   }, [sort, category]);
+
+  const isAdmin = user?.role === 'admin';
 
   return (
     <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-10">
@@ -64,12 +86,33 @@ export function VideosPage() {
             Historical documentary films, animated geopolitical map explainers, and scholarly video series from Islam Script.
           </p>
         </div>
-        <div className="flex items-center gap-4 text-sm font-medium text-[#57534E]">
+        <div className="flex flex-wrap items-center gap-3 text-sm font-medium text-[#57534E]">
+          {isAdmin && (
+            <>
+              <button
+                type="button"
+                onClick={() => setAddModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-[#14532D] text-white text-xs font-medium hover:bg-[#166534] transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Video / Multi-Links</span>
+              </button>
+              <Link to="/admin" className="text-xs font-semibold text-[#14532D] hover:underline">
+                Manage All in Admin Studio →
+              </Link>
+            </>
+          )}
           <Link to="/shorts" className="hover:text-[#14532D] transition-colors">
             View Shorts →
           </Link>
         </div>
       </div>
+
+      {notice && (
+        <div className="mb-6 p-3.5 rounded-lg bg-[#ECFDF5] border border-[#A7F3D0] text-sm text-[#065F46]">
+          {notice}
+        </div>
+      )}
 
       {/* Sort & Category Filter Bar */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8 bg-white border border-[#E6E1D6] rounded-xl p-4">
@@ -117,10 +160,82 @@ export function VideosPage() {
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
           {videos.map((v) => (
-            <VideoCard key={v.id} video={v} isWatched={watchedIds.includes(v.id)} />
+            <VideoCard
+              key={v.id}
+              video={v}
+              isWatched={watchedIds.includes(v.id)}
+              onEditCover={
+                isAdmin
+                  ? (target) =>
+                      setCoverTarget({
+                        mode: 'video',
+                        id: target.id,
+                        title: target.title,
+                        currentUrl: target.thumbnail || DEFAULT_BOOK_COVER,
+                      })
+                  : undefined
+              }
+              onEditYouTube={
+                isAdmin
+                  ? (target) =>
+                      setYtTarget({
+                        mode: 'video',
+                        id: target.id,
+                        title: target.title,
+                        currentValue: target.youtubeVideoId,
+                      })
+                  : undefined
+              }
+            />
           ))}
         </div>
       )}
+
+      <CoverEditorModal
+        target={coverTarget}
+        onClose={() => setCoverTarget(null)}
+        onSaved={(newUrl, message) => {
+          setNotice(message);
+          if (coverTarget?.id) {
+            setVideos((prev) =>
+              prev.map((v) => (v.id === coverTarget.id ? { ...v, thumbnail: newUrl } : v)),
+            );
+          }
+        }}
+      />
+
+      <YouTubeLinkEditorModal
+        target={ytTarget}
+        onClose={() => setYtTarget(null)}
+        onSaved={(newStoredValue, message) => {
+          setNotice(message);
+          if (ytTarget?.id) {
+            setVideos((prev) =>
+              prev.map((v) =>
+                v.id === ytTarget.id ? { ...v, youtubeVideoId: newStoredValue || '' } : v,
+              ),
+            );
+          }
+        }}
+      />
+
+      <AddVideosModal
+        open={addModalOpen}
+        defaultType="video"
+        defaultCategory={category !== 'All' ? category : 'Battles & History'}
+        onClose={() => setAddModalOpen(false)}
+        onAdded={(added, message) => {
+          setNotice(message);
+          if (added.length > 0) {
+            const matching = added.filter(
+              (v) => v.type === 'video' && (category === 'All' || v.category === category),
+            );
+            if (matching.length > 0) {
+              setVideos((prev) => [...matching, ...prev]);
+            }
+          }
+        }}
+      />
     </div>
   );
 }

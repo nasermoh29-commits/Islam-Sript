@@ -4,14 +4,30 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
+function normalizeBase(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === '/') return '/';
+  const clean = trimmed.replace(/^\/+|\/+$/g, '');
+  return clean ? `/${clean}/` : '/';
+}
+
 export default defineConfig(() => {
+  const githubRepo = process.env.GITHUB_REPOSITORY?.split('/')[1];
+  const base =
+    normalizeBase(process.env.VITE_BASE_PATH) ||
+    (githubRepo
+      ? githubRepo.toLowerCase().endsWith('.github.io')
+        ? '/'
+        : `/${githubRepo}/`
+      : '/');
+
   return {
+    base,
     plugins: [
       react(),
       tailwindcss(),
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
+      // Copies src/assets into dist/, creates .nojekyll, and adds 404.html fallback for GitHub Pages SPA routing.
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
@@ -24,6 +40,14 @@ export default defineConfig(() => {
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+          }
+          if (fs.existsSync(distDir)) {
+            fs.writeFileSync(path.join(distDir, '.nojekyll'), '');
+          }
+          const indexHtml = path.join(distDir, 'index.html');
+          const notFoundHtml = path.join(distDir, '404.html');
+          if (fs.existsSync(indexHtml)) {
+            fs.copyFileSync(indexHtml, notFoundHtml);
           }
         },
       },

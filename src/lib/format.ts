@@ -108,3 +108,22 @@ export function extractYouTubeThumbnailUrl(input: string): string | null {
   return null;
 }
 
+export function getAppBasePrefix(): string {
+  const raw = import.meta.env.BASE_URL || '/';
+  if (raw === './' || raw === '.') return '';
+  return raw.replace(/\/+$/, '');
+}
+
+export function resolveAssetUrl(src: string | null | undefined): string {
+  if (!src) return '';
+  const trimmed = src.trim();
+  if (!trimmed) return '';
+  if (/^(?:https?:|data:|blob:)/i.test(trimmed)) return trimmed;
+  const base = getAppBasePrefix();
+  if (trimmed.startsWith('/')) {
+    if (base && trimmed.startsWith(`${base}/`)) return trimmed;
+    return `${base}${trimmed}`;
+  }
+  return base ? `${base}/${trimmed}` : `/${trimmed}`;
+}
+

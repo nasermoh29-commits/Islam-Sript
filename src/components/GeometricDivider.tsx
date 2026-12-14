@@ -1,3 +1,7 @@
+import { useEffect, useState } from 'react';
+import { useBranding } from '../context/BrandingContext.tsx';
+import { resolveAssetUrl } from '../lib/format.ts';
+
 export function GeometricDivider({ className = '' }: { className?: string }) {
   return (
     <div className={`py-2 ${className}`} aria-hidden="true">
@@ -6,7 +10,37 @@ export function GeometricDivider({ className = '' }: { className?: string }) {
   );
 }
 
-export function IslamScriptEmblem({ size = 24 }: { size?: number }) {
+export function IslamScriptEmblem({
+  size = 24,
+  srcOverride,
+}: {
+  size?: number;
+  srcOverride?: string | null;
+}) {
+  const { logoUrl } = useBranding();
+  const effectiveSrc = srcOverride !== undefined ? srcOverride : logoUrl;
+  const resolved = resolveAssetUrl(effectiveSrc);
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [resolved]);
+
+  if (resolved && !imgFailed) {
+    return (
+      <img
+        src={resolved}
+        alt="Islam Script logo"
+        width={size}
+        height={size}
+        referrerPolicy="no-referrer"
+        onError={() => setImgFailed(true)}
+        style={{ width: size, height: size }}
+        className="shrink-0 rounded-md object-cover border border-[#E6E1D6]"
+      />
+    );
+  }
+
   return (
     <svg
       width={size}

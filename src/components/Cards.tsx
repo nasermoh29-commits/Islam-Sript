@@ -1,4 +1,4 @@
-import { Image as ImageIcon, Play, Clock } from 'lucide-react';
+import { Image as ImageIcon, Play, Clock, Video } from 'lucide-react';
 import { Link } from '../lib/router.tsx';
 import {
   formatCount,
@@ -13,10 +13,12 @@ export function WorkCard({
   work,
   compact = false,
   onEditCover,
+  onEditYouTube,
 }: {
   work: Work;
   compact?: boolean;
   onEditCover?: (work: Work) => void;
+  onEditYouTube?: (work: Work) => void;
 }) {
   const hasYt = Boolean(getWorkYouTubeEmbed(work.youtubePlaylistId));
   const formats: string[] = [];
@@ -40,19 +42,37 @@ export function WorkCard({
           fallbackTitle={work.titleEn}
           className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
         />
-        {onEditCover && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              onEditCover(work);
-            }}
-            className="absolute top-2.5 right-2.5 z-10 inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/95 border border-[#E6E1D6] text-[11px] font-semibold text-[#14532D] shadow-sm hover:border-[#14532D] hover:bg-white transition-colors"
-          >
-            <ImageIcon className="w-3 h-3" />
-            <span>Change Cover</span>
-          </button>
+        {(onEditCover || onEditYouTube) && (
+          <div className="absolute top-2.5 right-2.5 z-10 flex flex-col items-end gap-1.5">
+            {onEditCover && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onEditCover(work);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/95 border border-[#E6E1D6] text-[11px] font-semibold text-[#14532D] shadow-sm hover:border-[#14532D] hover:bg-white transition-colors"
+              >
+                <ImageIcon className="w-3 h-3" />
+                <span>Change Cover</span>
+              </button>
+            )}
+            {onEditYouTube && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onEditYouTube(work);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#1C1917]/90 border border-white/20 text-[11px] font-semibold text-white shadow-sm hover:bg-[#14532D] transition-colors"
+              >
+                <Video className="w-3 h-3" />
+                <span>YouTube Link</span>
+              </button>
+            )}
+          </div>
         )}
         {hasYt && (
           <div className="absolute inset-x-0 bottom-0 p-2.5 bg-gradient-to-t from-black/75 via-black/30 to-transparent flex items-center justify-end opacity-95 group-hover:opacity-100 transition-opacity">
@@ -95,10 +115,14 @@ export function VideoCard({
   video,
   compact = false,
   isWatched = false,
+  onEditCover,
+  onEditYouTube,
 }: {
   video: VideoItem;
   compact?: boolean;
   isWatched?: boolean;
+  onEditCover?: (video: VideoItem) => void;
+  onEditYouTube?: (video: VideoItem) => void;
 }) {
   const durationLabel = formatDuration(video.durationSeconds);
 
@@ -116,6 +140,38 @@ export function VideoCard({
           fallbackTitle={video.title}
           className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
         />
+        {(onEditCover || onEditYouTube) && (
+          <div className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1.5">
+            {onEditCover && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onEditCover(video);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/95 border border-[#E6E1D6] text-[11px] font-semibold text-[#14532D] shadow-sm hover:border-[#14532D] hover:bg-white transition-colors"
+              >
+                <ImageIcon className="w-3 h-3" />
+                <span>Photo</span>
+              </button>
+            )}
+            {onEditYouTube && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onEditYouTube(video);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#1C1917]/90 border border-white/20 text-[11px] font-semibold text-white shadow-sm hover:bg-[#14532D] transition-colors"
+              >
+                <Video className="w-3 h-3" />
+                <span>YouTube</span>
+              </button>
+            )}
+          </div>
+        )}
         <div className="absolute inset-0 bg-black/15 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
           <span className="w-10 h-10 rounded-full bg-white/95 text-[#1C1917] shadow-sm flex items-center justify-center">
             <Play className="w-4 h-4 fill-current ml-0.5" />
@@ -162,49 +218,89 @@ export function ShortCard({
   short,
   onSelect,
   compact = false,
+  onEditCover,
+  onEditYouTube,
 }: {
   short: VideoItem;
   onSelect: (short: VideoItem) => void;
   compact?: boolean;
+  onEditCover?: (short: VideoItem) => void;
+  onEditYouTube?: (short: VideoItem) => void;
 }) {
   return (
-    <button
-      type="button"
-      onClick={() => onSelect(short)}
-      className={`group text-left flex flex-col bg-white border border-[#E6E1D6] rounded-lg overflow-hidden transition-all duration-200 hover:border-[#B8B0A0] hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#14532D] ${
+    <div
+      className={`group relative flex flex-col bg-white border border-[#E6E1D6] rounded-lg overflow-hidden transition-all duration-200 hover:border-[#B8B0A0] hover:shadow-sm ${
         compact ? 'w-[175px] sm:w-[190px] shrink-0 snap-start' : 'w-full'
       }`}
     >
-      <div className="relative aspect-[9/16] w-full overflow-hidden bg-[#1C1917]">
-        <MediaImage
-          src={short.thumbnail}
-          alt={short.title}
-          fallbackTitle={short.title}
-          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
-        />
-        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
-        <div className="absolute inset-0 flex items-center justify-center">
-          <span className="w-10 h-10 rounded-full bg-white/90 text-[#1C1917] flex items-center justify-center group-hover:scale-105 transition-transform shadow-sm">
-            <Play className="w-4 h-4 fill-current ml-0.5" />
-          </span>
+      {(onEditCover || onEditYouTube) && (
+        <div className="absolute top-2.5 right-2.5 z-20 flex flex-col items-end gap-1">
+          {onEditCover && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onEditCover(short);
+              }}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white/95 border border-[#E6E1D6] text-[11px] font-semibold text-[#14532D] shadow-sm hover:border-[#14532D] hover:bg-white transition-colors"
+            >
+              <ImageIcon className="w-3 h-3" />
+              <span>Photo</span>
+            </button>
+          )}
+          {onEditYouTube && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onEditYouTube(short);
+              }}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#1C1917]/90 border border-white/20 text-[11px] font-semibold text-white shadow-sm hover:bg-[#14532D] transition-colors"
+            >
+              <Video className="w-3 h-3" />
+              <span>YouTube</span>
+            </button>
+          )}
         </div>
-        <div className="absolute bottom-3 left-3 right-3">
-          <h3 className="font-display text-sm font-semibold text-white line-clamp-2 leading-snug">
-            {short.title}
-          </h3>
-          <div className="mt-1 flex items-center gap-1.5 text-[11px] text-white/80 tabular-nums">
-            <Clock className="w-3 h-3" />
-            <span>{short.durationSeconds > 0 ? `${short.durationSeconds}s` : 'Short'}</span>
-            {short.viewCount > 0 && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span>{formatCount(short.viewCount)} views</span>
-              </>
-            )}
+      )}
+      <button
+        type="button"
+        onClick={() => onSelect(short)}
+        className="text-left w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#14532D]"
+      >
+        <div className="relative aspect-[9/16] w-full overflow-hidden bg-[#1C1917]">
+          <MediaImage
+            src={short.thumbnail}
+            alt={short.title}
+            fallbackTitle={short.title}
+            className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
+          <div className="absolute inset-0 flex items-center justify-center">
+            <span className="w-10 h-10 rounded-full bg-white/90 text-[#1C1917] flex items-center justify-center group-hover:scale-105 transition-transform shadow-sm">
+              <Play className="w-4 h-4 fill-current ml-0.5" />
+            </span>
+          </div>
+          <div className="absolute bottom-3 left-3 right-3">
+            <h3 className="font-display text-sm font-semibold text-white line-clamp-2 leading-snug">
+              {short.title}
+            </h3>
+            <div className="mt-1 flex items-center gap-1.5 text-[11px] text-white/80 tabular-nums">
+              <Clock className="w-3 h-3" />
+              <span>{short.durationSeconds > 0 ? `${short.durationSeconds}s` : 'Short'}</span>
+              {short.viewCount > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{formatCount(short.viewCount)} views</span>
+                </>
+              )}
+            </div>
           </div>
         </div>
-      </div>
-    </button>
+      </button>
+    </div>
   );
 }
 
@@ -212,10 +308,12 @@ export function PlaylistCard({
   playlist,
   compact = false,
   onEditCover,
+  onEditYouTube,
 }: {
   playlist: PlaylistItem;
   compact?: boolean;
   onEditCover?: (playlist: PlaylistItem) => void;
+  onEditYouTube?: (playlist: PlaylistItem) => void;
 }) {
   const targetUrl = playlist.isPodcast
     ? `/podcasts/${playlist.slug}`
@@ -235,19 +333,37 @@ export function PlaylistCard({
           fallbackTitle={playlist.titleEn}
           className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
         />
-        {onEditCover && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              onEditCover(playlist);
-            }}
-            className="absolute top-2.5 right-2.5 z-10 inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/95 border border-[#E6E1D6] text-[11px] font-semibold text-[#14532D] shadow-sm hover:border-[#14532D] hover:bg-white transition-colors"
-          >
-            <ImageIcon className="w-3 h-3" />
-            <span>Change Cover</span>
-          </button>
+        {(onEditCover || onEditYouTube) && (
+          <div className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1.5">
+            {onEditCover && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onEditCover(playlist);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/95 border border-[#E6E1D6] text-[11px] font-semibold text-[#14532D] shadow-sm hover:border-[#14532D] hover:bg-white transition-colors"
+              >
+                <ImageIcon className="w-3 h-3" />
+                <span>Cover</span>
+              </button>
+            )}
+            {onEditYouTube && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onEditYouTube(playlist);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#1C1917]/90 border border-white/20 text-[11px] font-semibold text-white shadow-sm hover:bg-[#14532D] transition-colors"
+              >
+                <Video className="w-3 h-3" />
+                <span>YouTube</span>
+              </button>
+            )}
+          </div>
         )}
         <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-[#1C1917]/85 text-[11px] font-medium tabular-nums text-white">
           {playlist.videoCount > 0 ? `${playlist.videoCount} episodes` : 'Series'}

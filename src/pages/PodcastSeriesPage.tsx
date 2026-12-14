@@ -1,15 +1,21 @@
 import { useEffect, useState } from 'react';
-import { Bookmark, CheckCircle2, ExternalLink, Image as ImageIcon, Play } from 'lucide-react';
+import { Bookmark, CheckCircle2, ExternalLink, Image as ImageIcon, Play, Plus, Video } from 'lucide-react';
 import { Link, useRouter } from '../lib/router.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { apiFetch } from '../lib/firebase.ts';
-import { formatDuration, formatRelativeDays, isRealYouTubeId } from '../lib/format.ts';
+import { buildPodcastSeriesFallback, fetchApiOrFallback } from '../lib/catalogFallback.ts';
+import { formatDuration, formatRelativeDays, getWorkYouTubeEmbed } from '../lib/format.ts';
 import { MediaImage } from '../components/MediaImage.tsx';
+import { AddVideosModal } from '../components/AdminCreateModals.tsx';
 import {
   CoverEditorModal,
   DEFAULT_BOOK_COVER,
   type CoverModalTarget,
 } from '../components/CoverEditorModal.tsx';
+import {
+  YouTubeLinkEditorModal,
+  type YouTubeModalTarget,
+} from '../components/YouTubeLinkEditorModal.tsx';
 import type { PlaylistItem, VideoItem } from '../types/index.ts';
 
 interface PodcastDetailResponse {
@@ -25,14 +31,19 @@ export function PodcastSeriesPage({ slug }: { slug: string }) {
   const [data, setData] = useState<PodcastDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [coverTarget, setCoverTarget] = useState<CoverModalTarget | null>(null);
+  const [ytTarget, setYtTarget] = useState<YouTubeModalTarget | null>(null);
+  const [addEpOpen, setAddEpOpen] = useState(false);
   const [coverNotice, setCoverNotice] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
-    apiFetch(`/api/podcasts/${encodeURIComponent(slug)}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json: PodcastDetailResponse | null) => {
+    fetchApiOrFallback<PodcastDetailResponse | null>(
+      `/api/podcasts/${encodeURIComponent(slug)}`,
+      (catalog) => buildPodcastSeriesFallback(catalog, slug),
+      { useAuth: true },
+    )
+      .then((json) => {
         if (active) setData(json);
       })
       .finally(() => {
@@ -63,7 +74,8 @@ export function PodcastSeriesPage({ slug }: { slug: string }) {
   }
 
   const { series, episodes, isSaved, watchedVideoIds } = data;
-  const realPlaylist = isRealYouTubeId(series.youtubePlaylistId);
+  const seriesEmbed = getWorkYouTubeEmbed(series.youtubePlaylistId);
+  const isAdmin = user?.role === 'admin';
 
   const toggleSaveSeries = async () => {
     if (!user) {
@@ -165,11 +177,7 @@ export function PodcastSeriesPage({ slug }: { slug: string }) {
             </button>
 
             <a
-              href={
-                realPlaylist
-                  ? `https://www.youtube.com/playlist?list=${series.youtubePlaylistId}`
-                  : 'https://www.youtube.com/@islamscript/podcasts'
-              }
+              href={seriesEmbed ? seriesEmbed.watchUrl : 'https://www.youtube.com/@islamscript/podcasts'}
               target="_blank"
               rel="noreferrer"
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-md bg-white border border-[#E6E1D6] text-xs font-medium text-[#1C1917] hover:border-[#B8B0A0]"
@@ -178,32 +186,49 @@ export function PodcastSeriesPage({ slug }: { slug: string }) {
               <ExternalLink className="w-3.5 h-3.5" />
             </a>
 
-            {user?.role === 'admin' && (
-              <button
-                type="button"
-                onClick={() =>
-                  setCoverTarget({
-                    mode: 'playlist',
-                    id: series.id,
-                    title: series.titleEn,
-                    currentUrl: series.coverImage || DEFAULT_BOOK_COVER,
-                  })
-                }
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-md bg-white border border-[#14532D]/30 text-xs font-medium text-[#14532D] hover:border-[#14532D]"
-              >
-                <ImageIcon className="w-3.5 h-3.5" />
-                <span>Change Cover</span>
-              </button>
+            {isAdmin && (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCoverTarget({
+                      mode: 'playlist',
+                      id: series.id,
+                      title: series.titleEn,
+                      currentUrl: series.coverImage || DEFAULT_BOOK_COVER,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-md bg-white border border-[#14532D]/30 text-xs font-medium text-[#14532D] hover:border-[#14532D]"
+                >
+                  <ImageIcon className="w-3.5 h-3.5" />
+                  <span>Change Cover</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setYtTarget({
+                      mode: 'playlist',
+                      id: series.id,
+                      title: series.titleEn,
+                      currentValue: series.youtubePlaylistId,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-md bg-[#1C1917] text-white text-xs font-medium hover:bg-[#14532D]"
+                >
+                  <Video className="w-3.5 h-3.5" />
+                  <span>{seriesEmbed ? 'Edit YouTube Link' : 'Add YouTube Link'}</span>
+                </button>
+              </>
             )}
           </div>
         </div>
       </div>
 
-      {/* Embedded YouTube Playlist Player */}
-      {realPlaylist && (
+      {/* Embedded YouTube Player */}
+      {seriesEmbed && (
         <div className="aspect-video w-full rounded-xl overflow-hidden border border-[#E6E1D6] bg-black">
           <iframe
-            src={`https://www.youtube.com/embed/videoseries?list=${series.youtubePlaylistId}`}
+            src={seriesEmbed.embedUrl}
             title={series.titleEn}
             className="w-full h-full"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
@@ -214,7 +239,19 @@ export function PodcastSeriesPage({ slug }: { slug: string }) {
 
       {/* Episode List */}
       <section className="space-y-4">
-        <h2 className="font-display text-2xl font-semibold text-[#1C1917]">Episodes</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="font-display text-2xl font-semibold text-[#1C1917]">Episodes</h2>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setAddEpOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-[#14532D] text-white text-xs font-medium hover:bg-[#166534]"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Episode Video(s)</span>
+            </button>
+          )}
+        </div>
         {episodes.length === 0 ? (
           <div className="p-6 rounded-xl bg-white border border-[#E6E1D6] text-sm text-[#57534E]">
             Listen to all episodes of this series on{' '}
@@ -261,7 +298,7 @@ export function PodcastSeriesPage({ slug }: { slug: string }) {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <Link
                       to={`/videos/${ep.id}`}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-white border border-[#E6E1D6] text-xs font-medium text-[#1C1917] hover:border-[#14532D]"
@@ -281,6 +318,40 @@ export function PodcastSeriesPage({ slug }: { slug: string }) {
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       <span>{watched ? 'Watched' : 'Mark as watched'}</span>
                     </button>
+                    {isAdmin && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCoverTarget({
+                              mode: 'video',
+                              id: ep.id,
+                              title: ep.title,
+                              currentUrl: ep.thumbnail || DEFAULT_BOOK_COVER,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-white border border-[#E6E1D6] text-xs font-medium text-[#14532D] hover:border-[#14532D]"
+                        >
+                          <ImageIcon className="w-3.5 h-3.5" />
+                          <span>Photo</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setYtTarget({
+                              mode: 'video',
+                              id: ep.id,
+                              title: ep.title,
+                              currentValue: ep.youtubeVideoId,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-[#1C1917] text-white text-xs font-medium hover:bg-[#14532D]"
+                        >
+                          <Video className="w-3.5 h-3.5" />
+                          <span>YouTube Link</span>
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               );
@@ -293,10 +364,82 @@ export function PodcastSeriesPage({ slug }: { slug: string }) {
         target={coverTarget}
         onClose={() => setCoverTarget(null)}
         onSaved={(newUrl, message) => {
-          setData((prev) =>
-            prev ? { ...prev, series: { ...prev.series, coverImage: newUrl } } : prev,
-          );
+          if (coverTarget?.mode === 'playlist') {
+            setData((prev) =>
+              prev ? { ...prev, series: { ...prev.series, coverImage: newUrl } } : prev,
+            );
+          } else if (coverTarget?.mode === 'video' && coverTarget.id) {
+            const targetId = coverTarget.id;
+            setData((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    episodes: prev.episodes.map((ep) =>
+                      ep.id === targetId ? { ...ep, thumbnail: newUrl } : ep,
+                    ),
+                  }
+                : prev,
+            );
+          }
           setCoverNotice(message);
+        }}
+      />
+
+      <YouTubeLinkEditorModal
+        target={ytTarget}
+        onClose={() => setYtTarget(null)}
+        onSaved={(newStoredValue, message) => {
+          if (ytTarget?.mode === 'playlist') {
+            setData((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    series: { ...prev.series, youtubePlaylistId: newStoredValue || '' },
+                  }
+                : prev,
+            );
+          } else if (ytTarget?.mode === 'video' && ytTarget.id) {
+            const targetId = ytTarget.id;
+            setData((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    episodes: prev.episodes.map((ep) =>
+                      ep.id === targetId
+                        ? { ...ep, youtubeVideoId: newStoredValue || '' }
+                        : ep,
+                    ),
+                  }
+                : prev,
+            );
+          }
+          setCoverNotice(message);
+        }}
+      />
+
+      <AddVideosModal
+        open={addEpOpen}
+        defaultType="podcast"
+        defaultCategory={series.category}
+        defaultPlaylistId={series.id}
+        defaultPlaylistTitle={series.titleEn}
+        onClose={() => setAddEpOpen(false)}
+        onAdded={(added, message) => {
+          setCoverNotice(message);
+          if (added.length > 0) {
+            setData((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    series: {
+                      ...prev.series,
+                      videoCount: prev.series.videoCount + added.length,
+                    },
+                    episodes: [...prev.episodes, ...added],
+                  }
+                : prev,
+            );
+          }
         }}
       />
     </div>

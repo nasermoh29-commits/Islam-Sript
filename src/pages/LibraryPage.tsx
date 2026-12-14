@@ -3,11 +3,16 @@ import { Image as ImageIcon, Search } from 'lucide-react';
 import { Link } from '../lib/router.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { WorkCard } from '../components/Cards.tsx';
+import { buildLibraryFallback, fetchApiOrFallback } from '../lib/catalogFallback.ts';
 import {
   CoverEditorModal,
   DEFAULT_BOOK_COVER,
   type CoverModalTarget,
 } from '../components/CoverEditorModal.tsx';
+import {
+  YouTubeLinkEditorModal,
+  type YouTubeModalTarget,
+} from '../components/YouTubeLinkEditorModal.tsx';
 import type { Work } from '../types/index.ts';
 
 const CATEGORIES = [
@@ -40,6 +45,7 @@ export function LibraryPage() {
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [coverTarget, setCoverTarget] = useState<CoverModalTarget | null>(null);
+  const [youtubeTarget, setYoutubeTarget] = useState<YouTubeModalTarget | null>(null);
   const [coverNotice, setCoverNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -51,9 +57,11 @@ export function LibraryPage() {
     if (format !== 'all') params.set('format', format);
     if (query.trim()) params.set('q', query.trim());
 
-    fetch(`/api/library?${params.toString()}`, { credentials: 'include' })
-      .then((res) => res.json())
-      .then((data: { works: Work[]; authors: string[] }) => {
+    fetchApiOrFallback<{ works: Work[]; authors: string[] }>(
+      `/api/library?${params.toString()}`,
+      (catalog) => buildLibraryFallback(catalog, { category, author, format, q: query }),
+    )
+      .then((data) => {
         if (active) {
           setWorks(data.works || []);
           setAuthors(data.authors || []);
@@ -219,6 +227,17 @@ export function LibraryPage() {
                       })
                   : undefined
               }
+              onEditYouTube={
+                user?.role === 'admin'
+                  ? (targetWork) =>
+                      setYoutubeTarget({
+                        mode: 'work',
+                        id: targetWork.id,
+                        title: targetWork.titleEn,
+                        currentValue: targetWork.youtubePlaylistId,
+                      })
+                  : undefined
+              }
             />
           ))}
         </div>
@@ -234,6 +253,27 @@ export function LibraryPage() {
             const targetId = coverTarget.id;
             setWorks((prev) =>
               prev.map((item) => (item.id === targetId ? { ...item, coverImage: newUrl } : item)),
+            );
+          }
+          setCoverNotice(message);
+        }}
+      />
+      <YouTubeLinkEditorModal
+        target={youtubeTarget}
+        onClose={() => setYoutubeTarget(null)}
+        onSaved={(newStoredValue, message) => {
+          if (youtubeTarget?.id) {
+            const targetId = youtubeTarget.id;
+            setWorks((prev) =>
+              prev.map((item) =>
+                item.id === targetId
+                  ? {
+                      ...item,
+                      youtubePlaylistId: newStoredValue,
+                      hasVideo: Boolean(newStoredValue) || item.hasVideo,
+                    }
+                  : item,
+              ),
             );
           }
           setCoverNotice(message);

@@ -180,13 +180,22 @@ export function verifyMutationOrigin(req: Request, res: Response, next: NextFunc
       // ignore invalid APP_URL
     }
   }
+  const hostCandidates = new Set<string>();
   const forwardedHost = req.headers['x-forwarded-host'];
-  const host = typeof forwardedHost === 'string' ? forwardedHost.split(',')[0]?.trim() : req.headers.host;
+  if (typeof forwardedHost === 'string') {
+    for (const part of forwardedHost.split(',')) {
+      const h = part.trim();
+      if (h) hostCandidates.add(h);
+    }
+  }
+  if (typeof req.headers.host === 'string' && req.headers.host.trim()) {
+    hostCandidates.add(req.headers.host.trim());
+  }
   const proto =
     typeof req.headers['x-forwarded-proto'] === 'string'
       ? req.headers['x-forwarded-proto'].split(',')[0]?.trim()
       : req.protocol || 'https';
-  if (host) {
+  for (const host of hostCandidates) {
     allowedOrigins.add(`${proto}://${host}`);
     allowedOrigins.add(`https://${host}`);
     allowedOrigins.add(`http://${host}`);

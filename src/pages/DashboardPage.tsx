@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Bookmark, BookOpen, LogOut, MessageSquare, Trash2, Shield } from 'lucide-react';
+import { Bookmark, BookOpen, Image as ImageIcon, LogOut, MessageSquare, Trash2, Shield } from 'lucide-react';
 import { Link, useRouter } from '../lib/router.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
+import { useBranding } from '../context/BrandingContext.tsx';
 import { apiFetch } from '../lib/firebase.ts';
 import { PlaylistCard, VideoCard, WorkCard } from '../components/Cards.tsx';
 import {
@@ -9,6 +10,10 @@ import {
   DEFAULT_BOOK_COVER,
   type CoverModalTarget,
 } from '../components/CoverEditorModal.tsx';
+import {
+  YouTubeLinkEditorModal,
+  type YouTubeModalTarget,
+} from '../components/YouTubeLinkEditorModal.tsx';
 import type {
   BookmarkItem,
   ContinueItem,
@@ -29,10 +34,13 @@ interface DashboardData {
 
 export function DashboardPage() {
   const { user, loading: authLoading, logout } = useAuth();
+  const { logoUrl, setLogoUrl } = useBranding();
   const { navigate } = useRouter();
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [coverTarget, setCoverTarget] = useState<CoverModalTarget | null>(null);
+  const [ytTarget, setYtTarget] = useState<YouTubeModalTarget | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     if (authLoading) return;
@@ -132,13 +140,29 @@ export function DashboardPage() {
 
         <div className="flex flex-wrap items-center gap-3">
           {user.role === 'admin' && (
-            <Link
-              to="/admin"
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-md border border-[#14532D]/30 bg-[#14532D]/10 text-xs font-semibold text-[#14532D]"
-            >
-              <Shield className="w-4 h-4" />
-              <span>Admin Studio</span>
-            </Link>
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  setCoverTarget({
+                    mode: 'logo',
+                    title: 'Site Logo (Header & Footer)',
+                    currentUrl: logoUrl || '',
+                  })
+                }
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-md border border-[#E6E1D6] bg-[#FAF9F6] text-xs font-semibold text-[#14532D] hover:border-[#14532D]"
+              >
+                <ImageIcon className="w-4 h-4" />
+                <span>Change Site Logo</span>
+              </button>
+              <Link
+                to="/admin"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-md border border-[#14532D]/30 bg-[#14532D]/10 text-xs font-semibold text-[#14532D]"
+              >
+                <Shield className="w-4 h-4" />
+                <span>Admin Studio</span>
+              </Link>
+            </>
           )}
           <button
             type="button"
@@ -153,6 +177,12 @@ export function DashboardPage() {
           </button>
         </div>
       </div>
+
+      {notice && (
+        <div className="p-3.5 rounded-lg bg-[#ECFDF5] border border-[#A7F3D0] text-sm text-[#065F46]">
+          {notice}
+        </div>
+      )}
 
       {/* Continue Reading / Listening */}
       {data && data.continueReading.length > 0 && (
@@ -213,6 +243,17 @@ export function DashboardPage() {
                           id: target.id,
                           title: target.titleEn,
                           currentUrl: target.coverImage || DEFAULT_BOOK_COVER,
+                        })
+                    : undefined
+                }
+                onEditYouTube={
+                  user.role === 'admin'
+                    ? (target) =>
+                        setYtTarget({
+                          mode: 'work',
+                          id: target.id,
+                          title: target.titleEn,
+                          currentValue: target.youtubePlaylistId,
                         })
                     : undefined
                 }
@@ -330,10 +371,46 @@ export function DashboardPage() {
                         })
                     : undefined
                 }
+                onEditYouTube={
+                  user.role === 'admin'
+                    ? (target) =>
+                        setYtTarget({
+                          mode: 'playlist',
+                          id: target.id,
+                          title: target.titleEn,
+                          currentValue: target.youtubePlaylistId,
+                        })
+                    : undefined
+                }
               />
             ))}
             {data.savedVideos.map((v) => (
-              <VideoCard key={`vid-${v.id}`} video={v} />
+              <VideoCard
+                key={`vid-${v.id}`}
+                video={v}
+                onEditCover={
+                  user.role === 'admin'
+                    ? (target) =>
+                        setCoverTarget({
+                          mode: 'video',
+                          id: target.id,
+                          title: target.title,
+                          currentUrl: target.thumbnail || DEFAULT_BOOK_COVER,
+                        })
+                    : undefined
+                }
+                onEditYouTube={
+                  user.role === 'admin'
+                    ? (target) =>
+                        setYtTarget({
+                          mode: 'video',
+                          id: target.id,
+                          title: target.title,
+                          currentValue: target.youtubeVideoId,
+                        })
+                    : undefined
+                }
+              />
             ))}
           </div>
         </section>
@@ -342,7 +419,12 @@ export function DashboardPage() {
       <CoverEditorModal
         target={coverTarget}
         onClose={() => setCoverTarget(null)}
-        onSaved={(newUrl) => {
+        onSaved={(newUrl, message) => {
+          setNotice(message);
+          if (coverTarget?.mode === 'logo') {
+            setLogoUrl(newUrl || null);
+            return;
+          }
           setData((prev) => {
             if (!prev) return prev;
             if (coverTarget?.mode === 'single_work' && coverTarget.id) {
@@ -358,6 +440,51 @@ export function DashboardPage() {
                 ...prev,
                 savedPlaylists: prev.savedPlaylists.map((p) =>
                   p.id === coverTarget.id ? { ...p, coverImage: newUrl } : p,
+                ),
+              };
+            }
+            if (coverTarget?.mode === 'video' && coverTarget.id) {
+              return {
+                ...prev,
+                savedVideos: prev.savedVideos.map((v) =>
+                  v.id === coverTarget.id ? { ...v, thumbnail: newUrl } : v,
+                ),
+              };
+            }
+            return prev;
+          });
+        }}
+      />
+
+      <YouTubeLinkEditorModal
+        target={ytTarget}
+        onClose={() => setYtTarget(null)}
+        onSaved={(newStoredValue, message) => {
+          setNotice(message);
+          if (!ytTarget) return;
+          setData((prev) => {
+            if (!prev) return prev;
+            if (ytTarget.mode === 'work') {
+              return {
+                ...prev,
+                savedWorks: prev.savedWorks.map((w) =>
+                  w.id === ytTarget.id ? { ...w, youtubePlaylistId: newStoredValue } : w,
+                ),
+              };
+            }
+            if (ytTarget.mode === 'playlist') {
+              return {
+                ...prev,
+                savedPlaylists: prev.savedPlaylists.map((p) =>
+                  p.id === ytTarget.id ? { ...p, youtubePlaylistId: newStoredValue || '' } : p,
+                ),
+              };
+            }
+            if (ytTarget.mode === 'video') {
+              return {
+                ...prev,
+                savedVideos: prev.savedVideos.map((v) =>
+                  v.id === ytTarget.id ? { ...v, youtubeVideoId: newStoredValue || '' } : v,
                 ),
               };
             }

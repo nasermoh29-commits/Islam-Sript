@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { ExternalLink, X } from 'lucide-react';
+import { ExternalLink, Image as ImageIcon, Video, X } from 'lucide-react';
 import { isRealYouTubeId } from '../lib/format.ts';
 import type { VideoItem } from '../types/index.ts';
 import { MediaImage } from './MediaImage.tsx';
@@ -7,9 +7,13 @@ import { MediaImage } from './MediaImage.tsx';
 export function ShortModal({
   short,
   onClose,
+  onEditCover,
+  onEditYouTube,
 }: {
   short: VideoItem | null;
   onClose: () => void;
+  onEditCover?: (short: VideoItem) => void;
+  onEditYouTube?: (short: VideoItem) => void;
 }) {
   useEffect(() => {
     if (!short) return;
@@ -85,6 +89,31 @@ export function ShortModal({
             </div>
           )}
         </div>
+
+        {(onEditCover || onEditYouTube) && (
+          <div className="px-4 py-3 bg-[#FAF9F6] border-t border-[#E6E1D6] flex items-center justify-between gap-2">
+            {onEditCover && (
+              <button
+                type="button"
+                onClick={() => onEditCover(short)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white border border-[#E6E1D6] text-xs font-medium text-[#14532D] hover:border-[#14532D]"
+              >
+                <ImageIcon className="w-3.5 h-3.5" />
+                <span>Change Photo</span>
+              </button>
+            )}
+            {onEditYouTube && (
+              <button
+                type="button"
+                onClick={() => onEditYouTube(short)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#14532D] text-white text-xs font-medium hover:bg-[#166534] ml-auto"
+              >
+                <Video className="w-3.5 h-3.5" />
+                <span>{realYt ? 'Edit YouTube Link' : 'Add YouTube Link'}</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

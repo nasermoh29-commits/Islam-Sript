@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { Component, useState, type ErrorInfo, type ReactNode } from 'react';
 import { AuthProvider } from './context/AuthContext.tsx';
 import { AudioProvider, useAudio } from './context/AudioContext.tsx';
+import { BrandingProvider } from './context/BrandingContext.tsx';
 import { RouterProvider, useRouter } from './lib/router.tsx';
 import { Navbar } from './components/Navbar.tsx';
 import { SearchModal } from './components/SearchModal.tsx';
@@ -102,14 +103,61 @@ function AppShell() {
   );
 }
 
+class AppErrorBoundary extends Component<
+  { children: ReactNode },
+  { hasError: boolean }
+> {
+  constructor(props: { children: ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('Islam Script UI error:', error, info);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen bg-[#FAF9F6] text-[#1C1917] flex items-center justify-center p-6">
+          <div className="max-w-md w-full bg-white border border-[#E6E1D6] rounded-xl p-8 text-center space-y-4">
+            <h1 className="font-display text-2xl font-bold text-[#14532D]">
+              Islam Script
+            </h1>
+            <p className="text-sm text-[#57534E]">
+              Something interrupted rendering this view. Reloading the page restores the library.
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="px-5 py-2.5 rounded-md bg-[#14532D] text-white text-sm font-medium hover:bg-[#166534]"
+            >
+              Reload Library
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App() {
   return (
-    <RouterProvider>
-      <AuthProvider>
-        <AudioProvider>
-          <AppShell />
-        </AudioProvider>
-      </AuthProvider>
-    </RouterProvider>
+    <AppErrorBoundary>
+      <RouterProvider>
+        <AuthProvider>
+          <BrandingProvider>
+            <AudioProvider>
+              <AppShell />
+            </AudioProvider>
+          </BrandingProvider>
+        </AuthProvider>
+      </RouterProvider>
+    </AppErrorBoundary>
   );
 }

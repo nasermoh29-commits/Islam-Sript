@@ -13,6 +13,7 @@ import { Link, useRouter } from '../lib/router.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useAudio } from '../context/AudioContext.tsx';
 import { apiFetch } from '../lib/firebase.ts';
+import { buildWorkDetailFallback, fetchApiOrFallback } from '../lib/catalogFallback.ts';
 import {
   formatDuration,
   getWorkYouTubeEmbed,
@@ -24,6 +25,10 @@ import {
   DEFAULT_BOOK_COVER,
   type CoverModalTarget,
 } from '../components/CoverEditorModal.tsx';
+import {
+  YouTubeLinkEditorModal,
+  type YouTubeModalTarget,
+} from '../components/YouTubeLinkEditorModal.tsx';
 import type { ChapterSummary, Work } from '../types/index.ts';
 
 interface WorkDetailResponse {
@@ -53,6 +58,7 @@ export function WorkDetailPage({ slug }: { slug: string }) {
   const [saving, setSaving] = useState(false);
   const [player, setPlayer] = useState<ActivePlayerState | null>(null);
   const [coverTarget, setCoverTarget] = useState<CoverModalTarget | null>(null);
+  const [youtubeTarget, setYoutubeTarget] = useState<YouTubeModalTarget | null>(null);
   const [coverNotice, setCoverNotice] = useState<string | null>(null);
   const playerSectionRef = useRef<HTMLDivElement>(null);
 
@@ -60,9 +66,12 @@ export function WorkDetailPage({ slug }: { slug: string }) {
     let active = true;
     setLoading(true);
     setPlayer(null);
-    apiFetch(`/api/works/${encodeURIComponent(slug)}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json: WorkDetailResponse | null) => {
+    fetchApiOrFallback<WorkDetailResponse | null>(
+      `/api/works/${encodeURIComponent(slug)}`,
+      (catalog) => buildWorkDetailFallback(catalog, slug),
+      { useAuth: true },
+    )
+      .then((json) => {
         if (!active) return;
         setData(json);
         if (json && window.location.search.includes('play=1')) {
@@ -392,12 +401,21 @@ export function WorkDetailPage({ slug }: { slug: string }) {
                   <ImageIcon className="w-3.5 h-3.5" />
                   <span>Change Book Cover</span>
                 </button>
-                <Link
-                  to="/admin"
-                  className="px-3 py-1 rounded border border-[#E6E1D6] bg-white text-[#44403C] font-medium hover:border-[#14532D] hover:text-[#14532D] transition-colors whitespace-nowrap"
+                <button
+                  type="button"
+                  onClick={() =>
+                    setYoutubeTarget({
+                      mode: 'work',
+                      id: work.id,
+                      title: work.titleEn,
+                      currentValue: work.youtubePlaylistId,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded border border-[#14532D] bg-[#14532D] text-white font-medium hover:bg-[#166534] transition-colors whitespace-nowrap"
                 >
-                  Edit YouTube Link
-                </Link>
+                  <Video className="w-3.5 h-3.5" />
+                  <span>{bookYoutube ? 'Edit YouTube Link' : 'Add YouTube Link'}</span>
+                </button>
               </div>
             )}
           </div>
@@ -545,6 +563,23 @@ export function WorkDetailPage({ slug }: { slug: string }) {
                         Listen
                       </button>
                     )}
+                    {user?.role === 'admin' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setYoutubeTarget({
+                            mode: 'chapter',
+                            id: ch.id,
+                            title: `Ch. ${ch.number}: ${ch.titleEn}`,
+                            currentValue: ch.youtubeVideoId,
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md bg-white border border-[#E6E1D6] text-xs font-medium text-[#14532D] hover:border-[#14532D] transition-colors whitespace-nowrap"
+                      >
+                        <Video className="w-3.5 h-3.5" />
+                        <span>{hasYtChapter ? 'Edit Video Link' : 'Add Video Link'}</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -559,6 +594,38 @@ export function WorkDetailPage({ slug }: { slug: string }) {
           setData((prev) =>
             prev ? { ...prev, work: { ...prev.work, coverImage: newUrl } } : prev,
           );
+          setCoverNotice(message);
+        }}
+      />
+      <YouTubeLinkEditorModal
+        target={youtubeTarget}
+        onClose={() => setYoutubeTarget(null)}
+        onSaved={(newStoredValue, message) => {
+          if (youtubeTarget?.mode === 'work') {
+            setData((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    work: {
+                      ...prev.work,
+                      youtubePlaylistId: newStoredValue,
+                      hasVideo: Boolean(newStoredValue) || prev.work.hasVideo,
+                    },
+                  }
+                : prev,
+            );
+          } else if (youtubeTarget?.mode === 'chapter') {
+            setData((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    chapters: prev.chapters.map((c) =>
+                      c.id === youtubeTarget.id ? { ...c, youtubeVideoId: newStoredValue } : c,
+                    ),
+                  }
+                : prev,
+            );
+          }
           setCoverNotice(message);
         }}
       />

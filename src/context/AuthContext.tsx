@@ -21,7 +21,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const refreshUser = useCallback(async () => {
     try {
       const res = await apiFetch('/api/auth/me');
-      if (res.ok) {
+      const contentType = res.headers.get('content-type') || '';
+      if (res.ok && contentType.includes('application/json')) {
         const data = (await res.json()) as { user: User | null };
         setUser(data.user);
       } else {
@@ -36,11 +37,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let mounted = true;
-    const unsub = onAuthStateChanged(auth, () => {
-      if (mounted) {
-        void refreshUser();
-      }
-    });
+    const unsub = auth
+      ? onAuthStateChanged(auth, () => {
+          if (mounted) {
+            void refreshUser();
+          }
+        })
+      : () => {};
     void refreshUser();
     return () => {
       mounted = false;

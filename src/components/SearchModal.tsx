@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { BookOpen, Film, ListVideo, Search, X } from 'lucide-react';
 import { useRouter } from '../lib/router.tsx';
+import { buildSearchFallback, fetchApiOrFallback } from '../lib/catalogFallback.ts';
 import type { PlaylistItem, VideoItem, Work } from '../types/index.ts';
 
 interface SearchResults {
@@ -48,11 +49,11 @@ export function SearchModal({ open, onClose }: { open: boolean; onClose: () => v
     const timer = setTimeout(async () => {
       setLoading(true);
       try {
-        const res = await fetch(`/api/search?q=${encodeURIComponent(trimmed)}`);
-        if (res.ok) {
-          const data = (await res.json()) as SearchResults;
-          setResults(data);
-        }
+        const data = await fetchApiOrFallback<SearchResults>(
+          `/api/search?q=${encodeURIComponent(trimmed)}`,
+          (catalog) => buildSearchFallback(catalog, trimmed),
+        );
+        setResults(data);
       } finally {
         setLoading(false);
       }
